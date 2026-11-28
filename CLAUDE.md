@@ -33,7 +33,7 @@ Do NOT create or rename to `middleware.ts` — Next.js 16 will error if both exi
 - `'/'` is **exact-matched** (`pathname === '/'`), not prefix-matched — putting `'/'` in a `startsWith` array would make every route public (all paths start with `/`)
 - Authenticated users hitting `/`, `/login`, or `/register` are redirected to `/dashboard`
 - Unauthenticated users hitting protected routes are redirected to `/login?next=<pathname>`
-- Public prefixes: `/login`, `/register`, `/forgot-password`, `/reset-password`, `/checkin`, `/api/checkin`, `/api/auth`, `/api/webhooks/lemonsqueezy`
+- Public prefixes: `/login`, `/register`, `/forgot-password`, `/reset-password`, `/checkin`, `/api/checkin`, `/api/auth`, `/api/webhooks/lemonsqueezy`, `/api/webhooks/channex` (shared-secret header), `/api/channel/worker` (bearer secret)
 - Marketing/SEO pages are public: `/blog`, `/logiciel-hostel-*`, `/sitemap.xml`, `/robots.txt`, `/og-image`
 
 ---
@@ -187,6 +187,8 @@ This redirect is applied in `app/(dashboard)/dashboard/page.tsx` after `getUserS
 
 ## DATABASE — WHAT EXISTS
 
+**What production actually has is tracked in `DEPLOY_CHECKLIST.md` (source of truth).** As of 2026-11-28 prod has every migration except 011 (never apply it) and 036–039 (new, branch `feat/channex-ready`). Status notes in the table below are historical.
+
 ### All migrations (applied in order)
 | File | What it adds |
 |------|-------------|
@@ -213,6 +215,17 @@ This redirect is applied in `app/(dashboard)/dashboard/page.tsx` after `getUserS
 | `026_role_aware_staff_rls.sql` | **SECURITY FIX. Applied in production (2026-07-16).** Staff RLS in 007 was tenant-scoped but NOT role-aware — any active staff (incl. housekeeping) could read/fabricate payments and read/modify all guest PII via the browser Supabase client, bypassing the UI-only role checks. Adds `get_my_role_rank()` (owner4>manager3>receptionist2>housekeeping1) and gates: payments + whatsapp → receptionist+; guest/booking INSERT+UPDATE → receptionist+ (read stays all-staff for the cleaning list); night_audits → manager+. Consistent with existing server guards; no role's own pages break. Two documented residuals need app-layer follow-up (row-level RLS can't hide passport columns from housekeeping's needed name-read; receptionist can still SELECT payments for balances). **NOT yet applied in prod — apply in the Supabase SQL editor.** |
 | `027_onboarding_transaction.sql` | Adds `create_property_with_setup(...)` — a SECURITY DEFINER function that creates property+rooms+beds+staff+trial in ONE transaction with an anti-duplicate guard (`RAISE 'property_exists'` if the caller already owns a property). Replaces the old 5-separate-inserts onboarding flow (half-built property on mid-flow failure; duplicate property on retry). Also fixes a latent bug: there is no owner INSERT policy on `subscriptions` (by design), so the old client-side trial upsert failed silently and new signups could get no trial row — the SECURITY DEFINER function writes the trial correctly. Paired with a server-side guard in `app/onboarding/layout.tsx` (redirects to /dashboard if the user already owns a property). **Applied in production (2026-07-16).** |
 | `028_subscription_webhook_hardening.sql` | Adds `subscriptions.customer_portal_url` (LS-hosted manage/cancel link, now surfaced on the billing page for self-serve cancel) and `subscriptions.ls_updated_at` (webhook ordering/idempotency anchor). Supports the webhook resilience fixes: the LS webhook now falls back to the unique `ls_subscription_id` when `custom_data.property_id` is absent (a cancellation event no longer silently no-ops), drops stale/out-of-order events via `ls_updated_at`, and `mapLsStatus` fails CLOSED (unknown status → `past_due`, never `active`). **NOT yet applied in prod — apply in the Supabase SQL editor.** |
+| `029_security_fixes_safe.sql` | Security fixes incl. the trial self-grant fix in `has_active_subscription` / `create_property_with_setup`. Not detectable from the API: check with the SQL in `DEPLOY_CHECKLIST.md`. |
+| `030_role_gate_extras_beds.sql` | Role gates on `booking_extras` + `activities`; `enforce_housekeeping_bed_columns()` trigger (housekeeping may only change bed status). |
+| `031_secrets_guest_scope_amount_checks.sql` | `property_secrets` (WhatsApp token out of `properties`), guest scoping, amount CHECKs (`bookings_total_price_nonneg` is NOT VALID until validated). |
+| `032_lock_recompute_guest_totals.sql` | Revokes `recompute_guest_totals` from anon/authenticated. |
+| `033_admin_console.sql` | Superadmin console tables: `platform_payments`, `admin_audit_log`, `tenant_admin` (service role only). |
+| `034_invoicing.sql` | Legal invoicing: `property_legal`, `invoice_counters`, `invoices`, `issue_invoice()` / `issue_credit_note()`. |
+| `035_staff_subscription_gate.sql` | `subscription_gate()` so staff see the plan status without reading the `subscriptions` row (fixed a staff lockout). |
+| `036_room_types_inventory.sql` | **Sellable inventory.** `room_types` (sell_unit `bed` for dorms, `room` for private), `rate_plans`, `rate_calendar`; `rooms.room_type_id` and `bookings.room_type_id / rate_plan_id / reservation_group_id / channel_booking_id / channel_revision_id / ota_payload`. Triggers keep every old write path working (new room → own type; booking type derived from its bed and kept when the bed is cleared). `room_type_availability()` = the single source of truth. Deferred constraint trigger `bookings_room_type_capacity` refuses selling a type past its units (SQLSTATE `SR409`), bed-less bookings included. Run its pre-flight queries first. |
+| `037_channel_sync_queue.sql` | `channel_connections`, `channel_ari_queue`, `channel_booking_revisions`, `channel_sync_log`. Triggers queue availability/rate slices only for connections `active` or `paused`. Server-only tables. |
+| `038_channel_booking_import.sql` | `apply_channel_revision()` (service role) applies a Channex booking revision; `channel_alerts`; iCal dedupe index scoped to iCal rows. An OTA overbooking is recorded + alerted, never refused (transaction-local bypass set only inside the RPC). |
+| `039_channel_worker.sql` | Worker helpers: `channel_claim_queue()` (2-min lease, SKIP LOCKED), `channel_rate_nights()`, `channel_enqueue_full()`. |
 
 ### `subscriptions` table
 Added for LemonSqueezy billing. Key columns:
@@ -248,7 +261,7 @@ There is NO email/magic-link invite. The old `/api/staff/invite` → `/accept-in
 - `POST /api/staff/toggle-revenue` — owner only, flips `staff.hide_revenue`
 
 ### Public routes (in `proxy.ts`)
-`/login`, `/register`, `/forgot-password`, `/reset-password`, `/checkin`, `/api/checkin`, `/api/auth`, `/api/webhooks/lemonsqueezy` are public.
+`/login`, `/register`, `/forgot-password`, `/reset-password`, `/checkin`, `/api/checkin`, `/api/auth`, `/api/webhooks/lemonsqueezy`, `/api/webhooks/channex`, `/api/channel/worker` are public (the last two check their own secret and fail closed when it is unset).
 `/` is public for unauthenticated visitors (shows landing page); authenticated users are redirected to `/dashboard`.
 Everything else requires auth.
 
@@ -436,6 +449,10 @@ const CreateActivityModal = dynamic(() => import('./CreateActivityModal').then(m
 | Rate limiting | ✅ | `lib/rate-limit.ts` |
 | List pagination | ✅ | guests, bookings, payments pages |
 | TopBar shows staff name | ✅ | `components/layout/TopBar.tsx` |
+| **Room types (what channels sell)** | ✅ branch | Settings › Chambres › `RoomTypesCard.tsx` (rename, price, max guests, group identical rooms, split back) |
+| **Channel manager (Channex)** | ✅ branch | `lib/channex/`, Settings › Ventes en ligne (`app/(dashboard)/settings/channels/`), `/api/channel/*`, `/api/webhooks/channex` |
+| **Bed-less booking placement** | ✅ branch | `components/bookings/AssignBedCard.tsx` on the booking page |
+| **Channel alerts banner** | ✅ branch | `components/dashboard/ChannelAlertsBanner.tsx` (overbooking, unmapped room, sync error, bookings without a bed) |
 
 ---
 
@@ -465,7 +482,8 @@ const CreateActivityModal = dynamic(() => import('./CreateActivityModal').then(m
 
 - Rate limiting (`lib/rate-limit.ts`) is in-memory per serverless instance — fine at current scale, swap for Upstash Redis before heavy load.
 
-All migrations through `022_booking_overlap_protection.sql` were applied in production on 2026-07-13. **`023_scale_hardening.sql` is NOT yet applied — run its pre-flight queries, then apply it.** The bed-swap UI (`BedMapClient`) now calls the `swap_booking_beds` RPC from 023, so swaps will error until 023 is applied.
+- Migrations: see `DEPLOY_CHECKLIST.md` (036–039 pending, with pre-flight queries and order).
+- Channex go-live: staging account, certification, Vercel env secrets, Channex webhook, Supabase `pg_cron` job calling the worker every minute — all steps in `DEPLOY_CHECKLIST.md` › "Turning on Channex".
 - Enable Web Analytics in the Vercel dashboard (code already ships `@vercel/analytics`).
 - LemonSqueezy store verification — pending (1–3 business days). Live checkouts only after approval.
 - Error monitoring: Sentry.io (deliberately deferred)
@@ -497,7 +515,16 @@ app/api/billing/checkout/route.ts     → POST: creates LemonSqueezy checkout, r
 app/api/webhooks/lemonsqueezy/route.ts → POST: public webhook, verifies HMAC, upserts subscriptions
 app/(dashboard)/settings/billing/BillingClient.tsx → Billing UI with auto-checkout trigger
 lib/whatsapp/templates.ts             → buildWhatsAppLink(), WHATSAPP_TEMPLATES
-supabase/migrations/                  → All DB migrations (001–018)
+lib/channex/client.ts                 → Channex API client (fromEnv(), ARI, revisions, setup, iframeUrl)
+lib/channex/ari.ts                    → Pure ARI batching: merge queued ranges, collapse equal nights, rate "120.00"
+lib/channex/worker.ts                 → pushAri(), processRevision(), pullBookings()
+lib/channex/connect.ts                → connectProperty(): create/update property, room types, rate plans in Channex
+app/api/channel/worker/route.ts       → Worker endpoint (Bearer CHANNEL_WORKER_SECRET), called by pg_cron every minute
+app/api/webhooks/channex/route.ts     → Channex booking webhook (X-Channex-Webhook-Secret)
+app/(dashboard)/settings/channels/    → Settings › Ventes en ligne (owner): connect, Channex iframe, pause/resume
+scripts/local-test/                   → Local Supabase test stack (setup.sh, dev.sh, check-roles.sh, sql/run.sh)
+DEPLOY_CHECKLIST.md                   → Source of truth: what prod has, pending migrations, go-live steps
+supabase/migrations/                  → All DB migrations (001–039)
 ```
 
 ---
@@ -545,6 +572,13 @@ LEMONSQUEEZY_WEBHOOK_SECRET=
 LEMONSQUEEZY_STARTER_VARIANT_ID=1633090
 LEMONSQUEEZY_PRO_VARIANT_ID=1633110
 
+# Channex (channel manager). Unset = online sync disabled; the worker and
+# webhook answer 401 until their secrets are set.
+CHANNEX_API_KEY=                 # platform key (staging first)
+CHANNEX_BASE_URL=                # unset = https://staging.channex.io/api/v1; prod: https://app.channex.io/api/v1
+CHANNEX_WEBHOOK_SECRET=          # header X-Channex-Webhook-Secret on the Channex webhook
+CHANNEL_WORKER_SECRET=           # Bearer token pg_cron sends to /api/channel/worker
+
 # Sentry (error monitoring). App no-ops until NEXT_PUBLIC_SENTRY_DSN is set,
 # and only reports in production. ORG/PROJECT/AUTH_TOKEN are build-time only
 # (source-map upload on prod deploys) — safe to omit locally.
@@ -581,7 +615,45 @@ Scaffolded with `@sentry/nextjs` (instrumentation.ts + instrumentation-client.ts
 
 ---
 
+## CHANNEL MANAGER (CHANNEX) — HOW IT WORKS
+
+The app tracks physical **beds**; channels sell **room types** with a unit count. Keep these rules:
+
+- **Inventory**: `room_types.sell_unit = 'bed'` (dorm: each bed is a unit) or `'room'` (private room sold whole). Units = beds or rooms of the type. Availability always comes from `room_type_availability(type, from, to)`; never recompute it in the app.
+- **No booking write path talks to Channex.** Triggers on `bookings`, `beds`, `rooms`, `rate_calendar`, `room_types` queue dirty slices in `channel_ari_queue`; the worker sends ONE availability + ONE restrictions call per property per run (Channex: 10 calls/min/property). Bed status `dirty/occupied/available` never changes sellable stock; only `blocked` does.
+- **Oversell guard**: error `SR409` (`isRoomTypeFullError()` in `lib/utils.ts`, toast `checkin.roomTypeFull`). It only judges changes that ADD occupancy (new booking, extra nights, type change, reactivation); check-in, shorter stay or a dorm bed move always pass. Bed-level overlap stays `23P01` (`isBedConflictError()`).
+- **Inbound bookings**: webhook → fetch revision → store in `channel_booking_revisions` (unique `revision_id`) → `apply_channel_revision()` → ack. Store BEFORE ack: Channex strips guest contact data after the ack. One booking row per sold unit (`reservation_group_id`), `bed_id` NULL until staff place it (Pas encore de lit card). A modification updates the existing rows in place (beds, check-in status, payments kept); a checked-in guest is never cancelled by an OTA, it raises an alert.
+- **Never** refuse an OTA booking: overbookings are recorded with a `channel_alerts` row.
+- **Full sync** (`channel_enqueue_full`) only on connect, at most once per 24 h, never on a timer (Channex certification rule). Paused connections keep queueing; resume just releases the held slices.
+- **Scheduler**: Vercel Hobby only runs daily crons, so Supabase `pg_cron` + `pg_net` calls `/api/channel/worker` every minute.
+- **iCal import is disabled** (page + API 409) once a property has an active connection, otherwise every booking arrives twice.
+- **Open question for Channex** (Phase 0): how Booking.com sells dorm beds. Only `channel_units_for_room()` (038) changes if it is not "one unit per guest".
+
+## LOCAL TESTING — NEVER AGAINST PRODUCTION
+
+`.env.local` points at the **production** Supabase. Never click write flows from `npm run dev`. Use the local stack (Docker Desktop + Supabase CLI in `~/.local/bin`):
+
+```bash
+scripts/local-test/setup.sh        # local Supabase on 554xx from supabase/migrations (skips 011), seeded
+scripts/local-test/dev.sh          # next dev on :3100 against it (accounts owner@ / manager@ / recep@ / menage@test.local)
+scripts/local-test/check-roles.sh  # RLS / RPC checks per role
+scripts/local-test/sql/run.sh      # SQL tests for 036–038 + a two-transaction race for the last bed
+LOCAL_SB_SERVICE=<local service key> npx vitest run   # also runs tests/*.local.test.ts (worker, connect) against the stack
+scripts/local-test/stop.sh
+```
+
+- A migration that REVOKEs something must be mirrored in the REVOKE list of `setup.sh` (it re-grants everything after the migrations, like prod's default grants).
+- `vitest.config.ts` has `fileParallelism: false`: the `*.local.test.ts` files share one database.
+
+---
+
 ## KNOWN PATTERNS & GOTCHAS
+
+### `useT()` must stay stable
+`createT()` in `lib/i18n.ts` caches one function per language. Effects list `t` in their dependencies; a new function per render made them re-run forever (BookingDetailSheet hit "Maximum update depth exceeded"). Do not return a fresh closure from `useT()`.
+
+### Columns added by recent migrations
+A query that names a column that does not exist yet fails as a whole. Code that must work before 036 is applied reads `rooms` with `select('*')` (commented) or tolerates the error (room types card, channels page, dashboard alerts hide themselves). Remove those fallbacks once 036–039 are in production.
 
 ### TopBar title resolution
 Routes are sorted longest-first before matching so `/guests/new` → "Nouveau check-in" wins over `/guests` → "Clients". If you add a new nested route, add it to the `titles` map in `components/layout/TopBar.tsx`.
