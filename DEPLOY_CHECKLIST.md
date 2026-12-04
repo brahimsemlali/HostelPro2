@@ -19,8 +19,8 @@ Last verified 2026-10-22 against production (public API probes + LemonSqueezy AP
 | 037 | ⏳ New (same branch). Channel sync queue, inert until a property has an *active* `channel_connections` row. Apply after 036. |
 | 038 | ⏳ New (same branch). Booking-revision import RPC, `channel_alerts`, iCal dedupe index scoped to iCal rows. Apply after 037. |
 | 039 | ⏳ New (same branch). Worker helpers (queue lease, rate per night, full sync). Apply after 038. |
-| 040 | ⏳ New (branch `feat/worldwide`). Per-property `timezone` + `country` (and `currency` made NOT NULL ISO), `property_today()`, invoices dated in the property's zone. Needs 017, 031, 034. Existing properties stay MA / MAD / Africa/Casablanca. See "Worldwide" below. |
-| 041 | ⏳ New (branch `feat/worldwide`). Channel queue clamps to each property's own "today". Apply after 040 **and** after 037–039; skip until those are applied. |
+| 040 | ✅ Applied by the owner on 2026-12-04 (probe: `properties.timezone/country` exist, `property_today` refuses anon). Branch `feat/worldwide`. Per-property `timezone` + `country` (and `currency` made NOT NULL ISO), `property_today()`, invoices dated in the property's zone. Needs 017, 031, 034. Existing properties stay MA / MAD / Africa/Casablanca. See "Worldwide" below. |
+| 041 | ⏳ New (branch `feat/worldwide`). Channel queue clamps to each property's own "today". Apply after 040 **and** after 037–039, never before 037 (037 would overwrite it). |
 
 ```sql
 -- 029 is applied if has_active_subscription shows a search_path in proconfig
@@ -84,7 +84,7 @@ Found while testing on 2026-11-27 against a local Supabase built from these migr
 
 Every property now has its own country, currency and time zone, chosen at onboarding and editable in Settings › Région & devise. The UI is in French, English or Spanish.
 
-- [ ] Apply `040_property_locale.sql` in the SQL editor. The app works before it (it falls back to MAD / Africa/Casablanca and onboarding saves only the currency), but **new foreign sign-ups get the wrong time zone until 040 is applied**: apply it before the outreach emails go out.
+- [x] Apply `040_property_locale.sql` in the SQL editor (done 2026-12-04). The app works before it (it falls back to MAD / Africa/Casablanca and onboarding saves only the currency), but **new foreign sign-ups get the wrong time zone until 040 is applied**: apply it before the outreach emails go out.
 - [ ] Check: `SELECT id, name, country, currency, timezone FROM properties;`. Every existing row should read MA / MAD / Africa/Casablanca.
 - [ ] Apply `041_channel_property_today.sql` once 037–039 are live.
 - Changing a property's currency in Settings does not convert old amounts. It's meant to be set once.
