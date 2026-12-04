@@ -44,3 +44,42 @@ describe('payment_reminder', () => {
     expect(full).toContain('CIH · RIB 230 010 1234')
   })
 })
+
+describe('templates follow the property currency and language', () => {
+  it('payment_reminder prints the property currency (ISO code, plain spaces)', async () => {
+    const { WHATSAPP_TEMPLATES } = await import('@/lib/whatsapp/templates')
+    expect(WHATSAPP_TEMPLATES.payment_reminder.en({ first_name: 'Ana' }, 45.5, { currency: 'EUR' })).toContain('*45.50 EUR*')
+    const es = WHATSAPP_TEMPLATES.payment_reminder.es({ first_name: 'Ana' }, 80, { currency: 'PEN', propertyName: 'Casa Lima' })
+    expect(es).toContain('Hola Ana')
+    expect(es).toContain('*80,00 PEN*')
+    expect(es).toContain('en *Casa Lima*')
+    expect(es).not.toMatch(/[  ]/)
+  })
+
+  it('every template has fr, en and es', async () => {
+    const { WHATSAPP_TEMPLATES } = await import('@/lib/whatsapp/templates')
+    for (const tpl of Object.values(WHATSAPP_TEMPLATES)) {
+      expect(Object.keys(tpl)).toEqual(expect.arrayContaining(['fr', 'en', 'es']))
+    }
+  })
+
+  it('welcome prints the check-out calendar date without a timezone shift', async () => {
+    const { WHATSAPP_TEMPLATES } = await import('@/lib/whatsapp/templates')
+    const g = { first_name: 'Ana' } as Parameters<typeof WHATSAPP_TEMPLATES.welcome.es>[0]
+    const b = { check_out_date: '2026-03-01' } as Parameters<typeof WHATSAPP_TEMPLATES.welcome.es>[2]
+    const p = { name: 'Casa', wifi_password: 'x', check_out_time: '11:00' }
+    expect(WHATSAPP_TEMPLATES.welcome.es(g, p, b)).toContain('*1/3*')
+    expect(WHATSAPP_TEMPLATES.welcome.en(g, p, b)).toContain('*01/03*')
+    expect(WHATSAPP_TEMPLATES.welcome.fr(g, p, b)).toContain('*01/03*')
+  })
+
+  it('activity announcement uses the property currency and language', async () => {
+    const { ACTIVITY_TEMPLATES } = await import('@/lib/whatsapp/templates')
+    const msg = ACTIVITY_TEMPLATES.en({ kind: 'new', title: 'Surf', date: '2026-12-05', time: '09:30:00', price: 25, currency: 'NZD' })
+    expect(msg).toContain('*Surf*')
+    expect(msg).toContain('Saturday 5 December')
+    expect(msg).toContain('09:30')
+    expect(msg).toContain('25.00 NZD')
+    expect(ACTIVITY_TEMPLATES.fr({ kind: 'reminder', title: 'Tajine', date: '2026-12-05', time: '20:00', price: null, currency: 'MAD' })).toContain('Gratuit')
+  })
+})

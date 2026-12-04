@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { formatCurrency, formatDateShort } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { buildWhatsAppLink } from '@/lib/whatsapp/templates'
 import {
   Search, Plus, Users, Star, X, Flag, MessageSquare,
@@ -83,6 +83,7 @@ type StatusFilter = 'all' | 'staying' | 'loyal' | 'flagged'
 export function GuestsClient({ guests, checkedInGuestIds, page, totalPages, totalCount, initialQuery, stats }: Props) {
   const router = useRouter()
   const t = useT()
+  const pl = usePropertyLocale()
   const checkedInSet = useMemo(() => new Set(checkedInGuestIds), [checkedInGuestIds])
 
   const SORT_LABELS: Record<SortKey, string> = {
@@ -394,9 +395,9 @@ export function GuestsClient({ guests, checkedInGuestIds, page, totalPages, tota
                           {guest.total_stays} {guest.total_stays !== 1 ? t('guests.stays') : t('guests.stay')}
                         </div>
                         {guest.total_spent > 0 ? (
-                          <span className="text-sm font-black text-[#0F6E56] tracking-tight">{formatCurrency(guest.total_spent)}</span>
+                          <span className="text-sm font-black text-[#0F6E56] tracking-tight">{pl.money(guest.total_spent)}</span>
                         ) : (
-                          <span className="text-[11px] font-bold text-muted-foreground uppercase opacity-60 tracking-wider">{t('guests.registered')}: {formatDateShort(guest.created_at)}</span>
+                          <span className="text-[11px] font-bold text-muted-foreground uppercase opacity-60 tracking-wider">{t('guests.registered')}: {pl.formatDateShort(guest.created_at)}</span>
                         )}
                       </div>
                     </div>

@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { IntegrationsClient } from './IntegrationsClient'
 import { withoutSecrets } from '@/lib/constants'
 
 export default async function IntegrationsPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (!session.isOwner) redirect('/dashboard')
 
   const supabase = await createClient()

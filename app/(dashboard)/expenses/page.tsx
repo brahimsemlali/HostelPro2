@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { addDaysISO, todayISO } from '@/lib/dates'
 import { ExpensesClient } from './ExpensesClient'
 
 export default async function ExpensesPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()
@@ -22,7 +22,7 @@ export default async function ExpensesPage() {
   }
 
   // Fetch last 90 days of expenses + all inventory items in parallel
-  const since = addDaysISO(todayISO(), -90)
+  const since = addDaysISO(todayISO(session.timezone), -90)
 
   const [expensesRes, inventoryRes] = await Promise.all([
     supabase

@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useSession } from '@/app/context/SessionContext'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { toast } from 'sonner'
-import { BOOKING_SOURCES } from '@/lib/constants'
-import { format } from 'date-fns'
-import { fr } from 'date-fns/locale'
+import { sourceLabel } from '@/components/bookings/source-label'
 
 /**
  * Layout-level Realtime listener — shows a toast to reception whenever a new
@@ -17,6 +17,15 @@ export function BookingNotifications() {
   const session = useSession()
   const propertyId = session?.propertyId
   const role = session?.role
+  const t = useT()
+  const pl = usePropertyLocale()
+
+  // Latest language/locale for the toast text, read at event time so a
+  // language switch never re-creates the Realtime channel.
+  const fmtRef = useRef({ t, pl })
+  useEffect(() => {
+    fmtRef.current = { t, pl }
+  }, [t, pl])
 
   useEffect(() => {
     if (!propertyId || role === 'housekeeping') return
@@ -45,10 +54,12 @@ export function BookingNotifications() {
             // name is cosmetic — never block the notification
           }
 
-          const source = BOOKING_SOURCES[b.source] ?? b.source
-          const arrival = format(new Date(`${b.check_in_date}T00:00:00`), 'd MMM', { locale: fr })
-          toast.info(`Nouvelle réservation${guestName ? ` — ${guestName}` : ''}`, {
-            description: `${source} · arrivée ${arrival}`,
+          const { t: tr, pl: loc } = fmtRef.current
+          const source = sourceLabel(b.source, tr)
+          // check_in_date is a calendar date: format it as such (no zone shift).
+          const arrival = loc.formatISO(b.check_in_date.slice(0, 10), { day: 'numeric', month: 'short' })
+          toast.info(`${tr('notify.newBooking')}${guestName ? ` — ${guestName}` : ''}`, {
+            description: `${source} · ${tr('notify.arrival')} ${arrival}`,
             duration: 8000,
           })
         },

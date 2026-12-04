@@ -25,16 +25,17 @@ import { toast } from 'sonner'
 import { useRouter } from 'next/navigation'
 import type { Activity } from '@/types'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface Props {
   propertyId: string
-  currency: string
   initialActivities: Activity[]
 }
 
-export function ActivitiesClient({ propertyId, currency, initialActivities }: Props) {
+export function ActivitiesClient({ propertyId, initialActivities }: Props) {
   const router = useRouter()
   const t = useT()
+  const loc = usePropertyLocale()
   const [activities, setActivities] = useState<Activity[]>(initialActivities)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [isDeleting, setIsDeleting] = useState<string | null>(null)
@@ -46,11 +47,9 @@ export function ActivitiesClient({ propertyId, currency, initialActivities }: Pr
   const [isNotifying, setIsNotifying] = useState<string | null>(null)
 
   const handleCreateSuccess = (newActivity: Activity) => {
-    setActivities((prev) => [...prev, newActivity].sort((a, b) => {
-      const dateA = new Date(`${a.activity_date}T${a.start_time}`)
-      const dateB = new Date(`${b.activity_date}T${b.start_time}`)
-      return dateA.getTime() - dateB.getTime()
-    }))
+    // Wall-clock strings sort correctly as text ('YYYY-MM-DD' + 'HH:MM').
+    setActivities((prev) => [...prev, newActivity].sort((a, b) =>
+      `${a.activity_date}T${a.start_time}`.localeCompare(`${b.activity_date}T${b.start_time}`)))
     setIsCreateOpen(false)
     router.refresh()
   }
@@ -203,7 +202,7 @@ export function ActivitiesClient({ propertyId, currency, initialActivities }: Pr
                     "px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider shadow-sm",
                     activity.type === 'free' ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
                   )}>
-                    {activity.type === 'free' ? `🆓 ${t('activities.free')}` : `💰 ${activity.price} ${currency}`}
+                    {activity.type === 'free' ? `🆓 ${t('activities.free')}` : `💰 ${loc.money(activity.price ?? 0)}`}
                   </div>
                   {activity.whatsapp_message_sent && (
                     <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border-2 border-[#25D366]/20 bg-[#25D366]/5 text-[#25D366] text-[10px] font-black uppercase tracking-tighter">
@@ -225,7 +224,7 @@ export function ActivitiesClient({ propertyId, currency, initialActivities }: Pr
                     <p className="text-[10px] font-semibold text-[#94A3B8] uppercase tracking-widest">{t('common.date')}</p>
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#0A1F1C]">
                       <Calendar className="w-4 h-4 text-[#0F6E56]" />
-                      <span>{new Date(activity.activity_date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</span>
+                      <span>{loc.formatISO(activity.activity_date, { day: 'numeric', month: 'short' })}</span>
                     </div>
                   </div>
                   <div className="space-y-1 text-right">

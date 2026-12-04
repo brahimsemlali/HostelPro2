@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { BookingsClient } from './BookingsClient'
 
 // Search + status filtering in BookingsClient run client-side over the loaded
@@ -15,7 +15,7 @@ export default async function BookingsPage({
   searchParams: Promise<{ page?: string }>
 }) {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()

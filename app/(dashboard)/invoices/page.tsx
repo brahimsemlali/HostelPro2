@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { todayISO } from '@/lib/dates'
 import { INVOICE_COLUMNS, type Invoice } from '@/lib/invoicing'
 import { InvoicesClient } from './InvoicesClient'
@@ -12,12 +12,12 @@ function monthBounds(month: string): { from: string; to: string } {
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
   if (session.role === 'receptionist') redirect('/dashboard')
 
   const { month: rawMonth } = await searchParams
-  const month = rawMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : todayISO().slice(0, 7)
+  const month = rawMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth) ? rawMonth : todayISO(session.timezone).slice(0, 7)
   const { from, to } = monthBounds(month)
 
   const supabase = await createClient()

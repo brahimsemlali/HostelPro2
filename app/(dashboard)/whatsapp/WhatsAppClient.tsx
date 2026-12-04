@@ -6,13 +6,13 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
-import { formatTime } from '@/lib/utils'
 import { buildWhatsAppLink, WHATSAPP_TEMPLATES } from '@/lib/whatsapp/templates'
 import type { Property, Booking, Guest, WhatsAppMessage } from '@/types'
 
 type WhatsAppProperty = Pick<Property, 'id' | 'name' | 'phone' | 'wifi_password' | 'check_out_time'>
 import { MessageSquare, Send, CheckCheck } from 'lucide-react'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface Props {
   property: WhatsAppProperty
@@ -22,6 +22,8 @@ interface Props {
 
 export function WhatsAppClient({ property, messages, activeBookings }: Props) {
   const t = useT()
+  const loc = usePropertyLocale()
+  const lang = loc.lang
   const [selectedBooking, setSelectedBooking] = useState<string>('')
 
   const TEMPLATE_NAMES: Record<string, string> = {
@@ -45,13 +47,13 @@ export function WhatsAppClient({ property, messages, activeBookings }: Props) {
     setSelectedTemplate(key)
     let msg = ''
     if (key === 'welcome') {
-      msg = WHATSAPP_TEMPLATES.welcome.fr(guest, property, booking)
+      msg = WHATSAPP_TEMPLATES.welcome[lang](guest, property, booking)
     } else if (key === 'payment_reminder') {
-      msg = WHATSAPP_TEMPLATES.payment_reminder.fr(guest, 0)
+      msg = WHATSAPP_TEMPLATES.payment_reminder[lang](guest, 0, { currency: loc.currency })
     } else if (key === 'checkout_reminder') {
-      msg = WHATSAPP_TEMPLATES.checkout_reminder.fr(guest, property)
+      msg = WHATSAPP_TEMPLATES.checkout_reminder[lang](guest, property)
     } else if (key === 'review_request') {
-      msg = WHATSAPP_TEMPLATES.review_request.fr(guest, property)
+      msg = WHATSAPP_TEMPLATES.review_request[lang](guest, property)
     }
     setCustomMessage(msg)
     setPreview(msg)
@@ -117,7 +119,7 @@ export function WhatsAppClient({ property, messages, activeBookings }: Props) {
                       {b.guest?.first_name} {b.guest?.last_name}
                     </p>
                     <p className="text-xs text-[#94A3B8] mt-0.5">
-                      {t('bookings.checkout')} {b.check_out_date} · {b.guest?.whatsapp ?? b.guest?.phone ?? t('common.noPhone')}
+                      {t('bookings.checkout')} {loc.formatISO(b.check_out_date, { day: '2-digit', month: 'short' })} · {b.guest?.whatsapp ?? b.guest?.phone ?? t('common.noPhone')}
                     </p>
                   </button>
                 ))
@@ -192,7 +194,7 @@ export function WhatsAppClient({ property, messages, activeBookings }: Props) {
                       </div>
                       <div className="flex items-center gap-1 text-xs text-[#94A3B8] flex-shrink-0">
                         <CheckCheck className="w-3 h-3 text-[#25D366]" />
-                        {formatTime(m.sent_at)}
+                        {loc.dateOf(m.sent_at) === loc.today() ? loc.formatTime(m.sent_at) : `${loc.formatDateShort(m.sent_at)} ${loc.formatTime(m.sent_at)}`}
                       </div>
                     </div>
                     <p className="text-xs text-[#94A3B8] line-clamp-2">{m.message}</p>

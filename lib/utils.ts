@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
-import { addDaysISO, diffDaysISO, PROPERTY_TZ, todayISO as moroccoTodayISO } from './dates'
+import { addDaysISO, diffDaysISO, todayISO as zonedTodayISO } from './dates'
+import { formatMoney } from './locale'
 import { twMerge } from "tailwind-merge"
 
 export function cn(...inputs: ClassValue[]) {
@@ -17,54 +18,51 @@ export function sanitizeSearchTerm(input: string): string {
   return input.replace(/[(),.*:\\%]/g, ' ').trim().slice(0, 100)
 }
 
-export function formatCurrency(amount: number): string {
-  return new Intl.NumberFormat('fr-MA', {
-    style: 'currency',
-    currency: 'MAD',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  }).format(amount)
+/** Money for screens, in the PROPERTY's currency (session.currency / usePropertyLocale()). */
+export function formatCurrency(amount: number, currency: string, lang: string = 'fr'): string {
+  return formatMoney(amount, currency, lang)
 }
 
-// All display formatting is pinned to Morocco time: otherwise the server (UTC
-// on Vercel) and the browser render different text and React hydration fails.
-export function formatDate(date: string | Date): string {
+// All display formatting is pinned to the PROPERTY's zone: otherwise the server
+// (UTC on Vercel) and the browser render different text and hydration fails.
+export function formatDate(date: string | Date, tz: string, locale: string = 'fr-FR'): string {
   const d = typeof date === 'string' ? new Date(date) : date
-  return d.toLocaleDateString('fr-FR', {
+  return d.toLocaleDateString(locale, {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
-    timeZone: PROPERTY_TZ,
+    timeZone: tz,
   })
 }
 
-export function formatDateShort(date: string | Date): string {
+export function formatDateShort(date: string | Date, tz: string, locale: string = 'fr-FR'): string {
   const d = typeof date === 'string' ? new Date(date) : date
-  return d.toLocaleDateString('fr-FR', {
+  return d.toLocaleDateString(locale, {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
-    timeZone: PROPERTY_TZ,
+    timeZone: tz,
   })
 }
 
-export function formatTime(date: string | Date): string {
+export function formatTime(date: string | Date, tz: string, locale: string = 'fr-FR'): string {
   const d = typeof date === 'string' ? new Date(date) : date
-  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: PROPERTY_TZ })
+  return d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', timeZone: tz })
 }
 
-// Calendar-date helpers live in lib/dates (Morocco time, offset-change safe);
+// Calendar-date helpers live in lib/dates (zone-aware, offset-change safe);
 // these keep the historical names used across the app.
 export function daysBetween(from: string, to: string): number {
   return diffDaysISO(from.slice(0, 10), to.slice(0, 10))
 }
 
-export function todayISO(): string {
-  return moroccoTodayISO()
+/** Today in the property's zone ('YYYY-MM-DD'). */
+export function todayISO(tz: string): string {
+  return zonedTodayISO(tz)
 }
 
-export function tomorrowISO(): string {
-  return addDaysISO(moroccoTodayISO(), 1)
+export function tomorrowISO(tz: string): string {
+  return addDaysISO(zonedTodayISO(tz), 1)
 }
 
 /** True when a Postgres error is an exclusion-constraint violation (23P01) —

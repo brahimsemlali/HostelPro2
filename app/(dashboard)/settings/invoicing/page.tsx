@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { PROPERTY_LEGAL_COLUMNS, type PropertyLegal } from '@/lib/invoicing'
 import { InvoicingSettingsClient } from './InvoicingSettingsClient'
 
 export default async function InvoicingSettingsPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (!session.isOwner) redirect('/dashboard')
 
   const supabase = await createClient()

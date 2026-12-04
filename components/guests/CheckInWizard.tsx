@@ -16,7 +16,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { cn, formatCurrency, formatDateShort, daysBetween, todayISO, tomorrowISO, isBedConflictError, isRoomTypeFullError, sanitizeSearchTerm } from '@/lib/utils'
+import { cn, daysBetween, isBedConflictError, isRoomTypeFullError, sanitizeSearchTerm } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { sourceLabel } from '@/components/bookings/source-label'
 import { generateFicheDePolice } from '@/lib/pdf/fiche-police'
 import { buildWhatsAppLink, WHATSAPP_TEMPLATES } from '@/lib/whatsapp/templates'
 import { NATIONALITIES, COUNTRIES, BOOKING_SOURCES, PAYMENT_METHODS, defaultCommissionRate } from '@/lib/constants'
@@ -61,6 +63,9 @@ type Step = 1 | 2 | 3 | 4 | 5
 export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
   const router = useRouter()
   const t = useT()
+  const pl = usePropertyLocale()
+  const { money } = pl
+  const shortISO = (iso: string) => pl.formatISO(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' })
   const [step, setStep] = useState<Step>(1)
   const [loading, setLoading] = useState(false)
 
@@ -91,8 +96,8 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
 
   // Step 3 — booking
   const [bookingForm, setBookingForm] = useState({
-    check_in_date: todayISO(),
-    check_out_date: tomorrowISO(),
+    check_in_date: pl.today(),
+    check_out_date: pl.tomorrow(),
     bed_id: preselectedBedId ?? '',
     source: 'direct',
     external_booking_id: '',
@@ -318,14 +323,14 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
     setLoading(true)
     try {
       const supabase = createClient()
-      // An explicit 0 MAD (free stay) is kept; only a blank field falls back.
+      // An explicit 0 (free stay) is kept; only a blank field falls back.
       const typedPrice = parseFloat(bookingForm.total_price)
       const price = bookingForm.total_price.trim() !== '' && Number.isFinite(typedPrice) ? typedPrice : autoPrice
       if (price < 0) throw new Error(t('payments.invalidAmount'))
 
       // A stay starting after today is an advance reservation, not a check-in:
       // it must not occupy the bed today nor mark the guest as checked-in.
-      const isFutureReservation = bookingForm.check_in_date > todayISO()
+      const isFutureReservation = bookingForm.check_in_date > pl.today()
 
       let guestId = createdBookingRef.current?.guest_id ?? selectedGuest?.id
       // createdGuestRef survives a failed-payment retry (createdGuest state is
@@ -448,7 +453,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
           notes: paymentForm.notes || null,
           payment_date: new Date().toISOString(),
         })
-        if (payErr) throw new Error(`Paiement non enregistré : ${payErr.message}`)
+        if (payErr) throw new Error(`${t('checkin.paymentNotSaved')} : ${payErr.message}`)
         paymentDoneRef.current = true
       }
 
@@ -466,7 +471,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
   async function handleGeneratePDF() {
     if (!createdGuest || !createdBooking) return
     try {
-      await generateFicheDePolice(createdGuest, createdBooking, property)
+      await generateFicheDePolice(createdGuest, createdBooking, { ...property, timezone: pl.timezone })
       const supabase = createClient()
       await supabase
         .from('bookings')
@@ -485,7 +490,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
       toast.error(t('checkin.noWhatsApp'))
       return
     }
-    const msg = WHATSAPP_TEMPLATES.welcome.fr(createdGuest, property, createdBooking)
+    const msg = WHATSAPP_TEMPLATES.welcome[pl.lang](createdGuest, property, createdBooking)
     const link = buildWhatsAppLink(phone, msg)
 
     const supabase = createClient()
@@ -501,7 +506,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
         status: 'sent',
       })
       .then(({ error }) => {
-        if (error) toast.error('Erreur lors de l\'enregistrement du message WhatsApp')
+        if (error) toast.error(t('checkin.whatsappLogError'))
       })
 
     window.open(link, '_blank')
@@ -713,7 +718,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                 </p>
                 <p className="text-[13px] text-[#4A6560] mt-0.5 leading-relaxed">
                   {returningInfo.stays} {returningInfo.stays > 1 ? t('common.nights') : t('common.night')} {t('checkin.step1.registered')}.{' '}
-                  {t('checkin.step1.lastVisit')} <span className="font-semibold text-[#0A1F1C]">{formatDateShort(returningInfo.lastDate)}</span>.
+                  {t('checkin.step1.lastVisit')} <span className="font-semibold text-[#0A1F1C]">{shortISO(returningInfo.lastDate)}</span>.
                 </p>
               </div>
             </div>
@@ -808,7 +813,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                 <Input
                   className="h-12 text-base rounded-xl bg-white"
                   type="tel"
-                  placeholder="+212 6XX XXX XXX"
+                  placeholder={t('common.phonePlaceholder')}
                   value={guestForm.phone}
                   onChange={(e) => setGuestForm((p) => ({ ...p, phone: e.target.value }))}
                 />
@@ -1019,7 +1024,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                     <div className="text-[11px] text-muted-foreground leading-tight mt-0.5 truncate">
                       {bed.room?.name}
                     </div>
-                    <div className="text-xs font-medium mt-1.5 opacity-80">{formatCurrency(bed.base_price)} / n</div>
+                    <div className="text-xs font-medium mt-1.5 opacity-80">{money(bed.base_price)} / n</div>
                   </button>
                 ))}
                 {selectableBeds.length === 0 && (
@@ -1043,7 +1048,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {Object.entries(BOOKING_SOURCES).map(([k, v]) => (<SelectItem key={k} value={k}>{v}</SelectItem>))}
+                    {Object.keys(BOOKING_SOURCES).map((k) => (<SelectItem key={k} value={k}>{sourceLabel(k, t)}</SelectItem>))}
                   </SelectContent>
                 </Select>
               </div>
@@ -1051,7 +1056,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                 <Label className="text-muted-foreground font-medium">{t('checkin.step3.ref')}</Label>
                 <Input
                   className="h-12 text-base rounded-xl bg-white"
-                  placeholder="Ex: Booking.com ref"
+                  placeholder={t('checkin.refPlaceholder')}
                   value={bookingForm.external_booking_id}
                   onChange={(e) => setBookingForm((p) => ({ ...p, external_booking_id: e.target.value }))}
                 />
@@ -1071,7 +1076,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                   />
                   {autoPrice > 0 && !bookingForm.total_price && (
                     <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-1 rounded border border-emerald-100">
-                      {t('checkin.step3.auto')}: {formatCurrency(autoPrice)}
+                      {t('checkin.step3.auto')}: {money(autoPrice)}
                     </div>
                   )}
                 </div>
@@ -1105,7 +1110,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
           <div className="rounded-[16px] bg-[#F8FAFC] p-6 text-center space-y-2 border border-[#E8ECF0]">
             <p className="text-[12px] font-semibold text-[#94A3B8] uppercase tracking-widest">{t('checkin.step4.totalDue')}</p>
             <p className="text-4xl font-black text-[#0A1F1C] tracking-tight">
-              {formatCurrency(parseFloat(bookingForm.total_price) || autoPrice)}
+              {money(parseFloat(bookingForm.total_price) || autoPrice)}
             </p>
           </div>
 
@@ -1128,7 +1133,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                   <p className="text-sm font-bold text-amber-800 flex items-center gap-2">
                     <span className="bg-amber-100 p-1 rounded-md text-lg leading-none">💵</span> {t('checkin.step4.change')}:
                     <span className="text-base text-amber-900 tracking-tight">
-                    {formatCurrency(
+                    {money(
                       parseFloat(paymentForm.amount) -
                         (parseFloat(bookingForm.total_price) || autoPrice),
                     )}
@@ -1140,7 +1145,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
             <div className="space-y-2.5">
               <Label className="text-muted-foreground font-medium">{t('checkin.step4.method')}</Label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {Object.entries(PAYMENT_METHODS).map(([k, v]) => (
+                {Object.keys(PAYMENT_METHODS).map((k) => (
                   <button
                     key={k}
                     type="button"
@@ -1152,7 +1157,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                         : 'border-muted/50 bg-white hover:border-[#0F6E56]/30 text-muted-foreground hover:bg-muted/20 hover:text-foreground active:scale-[0.98]',
                     )}
                   >
-                    {v}
+                    {t(`payments.${k}`)}
                   </button>
                 ))}
               </div>
@@ -1203,7 +1208,7 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                    <div className="space-y-0.5">
                      <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">{t('checkin.summary.dates')}</p>
                      <p className="font-semibold text-sm text-[#0A1F1C]">
-                       {formatDateShort(bookingForm.check_in_date)} <span className="text-muted-foreground mx-1 text-xs">→</span> {formatDateShort(bookingForm.check_out_date)}
+                       {shortISO(bookingForm.check_in_date)} <span className="text-muted-foreground mx-1 text-xs">→</span> {shortISO(bookingForm.check_out_date)}
                      </p>
                    </div>
                    <div className="text-right space-y-0.5">
@@ -1218,15 +1223,15 @@ export function CheckInWizard({ property, beds, preselectedBedId }: Props) {
                    <div className="space-y-0.5">
                      <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">{t('checkin.summary.totalAmount')}</p>
                      <p className="font-black text-xl text-[#0A1F1C]">
-                       {formatCurrency(parseFloat(bookingForm.total_price) || autoPrice)}
+                       {money(parseFloat(bookingForm.total_price) || autoPrice)}
                      </p>
                    </div>
                    <div className="text-right space-y-0.5">
                      <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">{t('checkin.summary.initialPayment')}</p>
                      <p className="font-bold text-base text-[#0F6E56]">
-                       {formatCurrency(parseFloat(paymentForm.amount) || 0)}
+                       {money(parseFloat(paymentForm.amount) || 0)}
                      </p>
-                     <p className="text-[10px] text-muted-foreground uppercase font-semibold mt-0.5 opacity-80 gap-1 flex items-center justify-end">{t('checkin.summary.via')} {PAYMENT_METHODS[paymentForm.method] ?? paymentForm.method}</p>
+                     <p className="text-[10px] text-muted-foreground uppercase font-semibold mt-0.5 opacity-80 gap-1 flex items-center justify-end">{t('checkin.summary.via')} {t(`payments.${paymentForm.method}`)}</p>
                    </div>
                  </div>
 

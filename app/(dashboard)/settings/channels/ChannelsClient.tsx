@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 export type ChannelsData = {
   connection: {
@@ -33,13 +34,12 @@ interface Props {
   enabled: boolean
 }
 
-function when(iso: string) {
-  return new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
 
 export function ChannelsClient({ data, enabled }: Props) {
   const router = useRouter()
   const t = useT()
+  const { locale, timezone } = usePropertyLocale()
+  const when = (iso: string) => new Date(iso).toLocaleString(locale, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: timezone })
 
   // Worker log lines are technical ("availability: 7 value(s)"): say what happened.
   const activityLabel = (l: ChannelsData['log'][number]) => {

@@ -3,6 +3,7 @@ import { createClient as createServiceClient } from '@supabase/supabase-js'
 import { rateLimit, getClientIp } from '@/lib/rate-limit'
 import { logActivityServer } from '@/lib/activity'
 import { todayISO } from '@/lib/dates'
+import { fetchPropertyLocale } from '@/lib/supabase/server'
 
 // Service-role client bypasses RLS — used only after token validation
 function getServiceClient() {
@@ -37,7 +38,7 @@ export async function GET(
   const { data, error } = await supabase
     .from('bookings')
     .select(`
-      id, guest_id, pre_checkin_completed, check_in_date, check_out_date, status,
+      id, guest_id, property_id, pre_checkin_completed, check_in_date, check_out_date, status,
       property:property_id(name, wifi_password, check_in_time, check_out_time),
       bed:bed_id(name, room:room_id(name)),
       guest:guest_id(first_name, last_name, nationality, document_type, document_number, date_of_birth, gender, phone, country_of_residence, profession)
@@ -55,8 +56,9 @@ export async function GET(
   // is over it must stop serving anything — otherwise anyone who ever obtained the
   // link (WhatsApp forward, link-preview bot, browser history) has an indefinite
   // read handle on the guest's passport/DOB. Valid through the checkout day only.
-  const today = todayISO()
-  if (data.check_out_date < today) {
+  // "Today" in the property's own zone (tolerates migration 040 being absent).
+  const locale = await fetchPropertyLocale(supabase, data.property_id)
+  if (data.check_out_date < todayISO(locale.timezone)) {
     return NextResponse.json({ error: 'Ce lien de pré-enregistrement a expiré.' }, { status: 410 })
   }
 
@@ -85,6 +87,8 @@ export async function GET(
       check_in_date: data.check_in_date,
       check_out_date: data.check_out_date,
       property: safeProperty,
+      // For formatting dates / money on the public page in the property's terms.
+      locale: { currency: locale.currency, timezone: locale.timezone, country: locale.country },
       bed: rawBed ? { name: rawBed.name, room: one(rawBed.room) } : null,
     },
     guest: completed ? null : one(data.guest),
@@ -133,7 +137,8 @@ export async function POST(
     return NextResponse.json({ error: 'Réservation annulée' }, { status: 410 })
   }
   // Mirror the GET expiry guard — no writes through an expired link.
-  if (booking.check_out_date < todayISO()) {
+  const { timezone } = await fetchPropertyLocale(supabase, booking.property_id)
+  if (booking.check_out_date < todayISO(timezone)) {
     return NextResponse.json({ error: 'Ce lien de pré-enregistrement a expiré.' }, { status: 410 })
   }
 

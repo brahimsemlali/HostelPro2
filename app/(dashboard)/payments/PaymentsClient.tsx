@@ -15,7 +15,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { formatCurrency, formatTime, sanitizeSearchTerm } from '@/lib/utils'
+import { sanitizeSearchTerm } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { PAYMENT_METHODS } from '@/lib/constants'
 import { buildWhatsAppLink, WHATSAPP_TEMPLATES } from '@/lib/whatsapp/templates'
 import { Plus, DollarSign, MessageSquare, Loader2, Banknote, CheckCircle2, ShoppingBag, Trash2, X } from 'lucide-react'
@@ -72,6 +73,7 @@ interface Props {
 export function PaymentsClient({ propertyId, todayPayments, pendingBookings, currentGuests: initialCurrentGuests, catalog }: Props) {
   const router = useRouter()
   const t = useT()
+  const loc = usePropertyLocale()
   const session = useSession()
   const canViewRevenue = useCanDo('view_revenue')
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -227,7 +229,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
   const virementToday = sumBy('virement')
   const cmiToday = sumBy('cmi')
 
-  // Compare in centimes so float sums can't show a phantom "0,00 MAD" gap.
+  // Compare in centimes so float sums can't show a phantom "0,00" gap.
   const cashDiff =
     actualCash && Number.isFinite(parseFloat(actualCash))
       ? Math.round((parseFloat(actualCash) - cashToday) * 100) / 100
@@ -264,7 +266,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
         staffName: session?.staffName ?? null,
         actionType: 'payment',
         entityType: 'payment',
-        description: `Paiement ${amountValue} MAD (${form.method})${guestName ? ` — ${guestName}` : ''}`,
+        description: `Paiement ${loc.money(amountValue)} (${form.method})${guestName ? ` — ${guestName}` : ''}`,
         meta: { amount: amountValue, method: form.method, guest_name: guestName },
       })
       toast.success(t('payments.saved'))
@@ -284,10 +286,10 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
       {canViewRevenue && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: t('payments.totalToday'), value: formatCurrency(totalToday), highlight: true },
-          { label: t('payments.cash'), value: formatCurrency(cashToday) },
-          { label: t('payments.virement'), value: formatCurrency(virementToday) },
-          { label: t('payments.cmi'), value: formatCurrency(cmiToday) },
+          { label: t('payments.totalToday'), value: loc.money(totalToday), highlight: true },
+          { label: t('payments.cash'), value: loc.money(cashToday) },
+          { label: t('payments.virement'), value: loc.money(virementToday) },
+          { label: t('payments.cmi'), value: loc.money(cmiToday) },
         ].map(({ label, value, highlight }) => (
           <div key={label} className="bg-white border border-[#E8ECF0] rounded-[16px] p-4 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
             <p className="text-xs text-[#94A3B8] mb-1">{label}</p>
@@ -354,7 +356,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                 )}
               </div>
               <div className="space-y-1.5">
-                <Label>{t('payments.amountMad')} *</Label>
+                <Label>{t('payments.amountMad')} ({loc.currencySymbol}) *</Label>
                 <Input
                   type="number"
                   min="0"
@@ -367,7 +369,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
               <div className="space-y-1.5">
                 <Label>{t('payments.method')}</Label>
                 <div className="grid grid-cols-3 gap-2">
-                  {Object.entries(PAYMENT_METHODS).map(([k, v]) => (
+                  {Object.keys(PAYMENT_METHODS).map((k) => (
                     <button
                       key={k}
                       type="button"
@@ -379,7 +381,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                           : 'hover:border-[#0F6E56]/30'
                       )}
                     >
-                      {v}
+                      {t(`payments.${k}`)}
                     </button>
                   ))}
                 </div>
@@ -441,10 +443,10 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                         {guest ? `${guest.first_name} ${guest.last_name}` : t('payments.payment')}
                       </p>
                       <p className="text-xs text-[#94A3B8] mt-0.5">
-                        {PAYMENT_METHODS[p.method] ?? p.method} · {formatTime(p.payment_date)}
+                        {PAYMENT_METHODS[p.method] ? t(`payments.${p.method}`) : p.method} · {loc.formatTime(p.payment_date)}
                       </p>
                     </div>
-                    <p className="font-semibold text-[#0F6E56]">{formatCurrency(p.amount)}</p>
+                    <p className="font-semibold text-[#0F6E56]">{loc.money(p.amount)}</p>
                   </div>
                 )
               })}
@@ -472,18 +474,19 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                       {b.guest?.first_name} {b.guest?.last_name}
                     </p>
                     <p className="text-xs text-[#94A3B8] mt-0.5">
-                      {t('bookings.checkout')}: {b.check_out_date} · {t('payments.paid')}: {formatCurrency(b.amount_paid)}
+                      {t('bookings.checkout')}: {loc.formatISO(b.check_out_date, { day: '2-digit', month: 'short' })} · {t('payments.paid')}: {loc.money(b.amount_paid)}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <p className="font-semibold text-destructive">{formatCurrency(b.balance_due)}</p>
+                    <p className="font-semibold text-destructive">{loc.money(b.balance_due)}</p>
                     {b.guest?.whatsapp && (
                       <a
                         href={buildWhatsAppLink(
                           b.guest.whatsapp,
-                          WHATSAPP_TEMPLATES.payment_reminder.fr(
+                          WHATSAPP_TEMPLATES.payment_reminder[loc.lang](
                             { first_name: b.guest.first_name } as Guest,
-                            b.balance_due
+                            b.balance_due,
+                            { currency: loc.currency },
                           )
                         )}
                         target="_blank"
@@ -531,7 +534,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                         </p>
                       </div>
                       {extrasTotal > 0 && (
-                        <span className="text-sm font-semibold text-[#0F6E56]">{formatCurrency(extrasTotal)}</span>
+                        <span className="text-sm font-semibold text-[#0F6E56]">{loc.money(extrasTotal)}</span>
                       )}
                     </div>
 
@@ -544,7 +547,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                               {extra.quantity > 1 ? `${extra.quantity}× ` : ''}{extra.name}
                             </span>
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium text-[#0F6E56]">{formatCurrency(extra.quantity * extra.unit_price)}</span>
+                              <span className="text-sm font-medium text-[#0F6E56]">{loc.money(extra.quantity * extra.unit_price)}</span>
                               <button
                                 onClick={() => handleDeleteExtra(booking.id, extra.id)}
                                 className="text-[#94A3B8] hover:text-destructive transition-colors"
@@ -565,7 +568,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                           className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full border border-dashed border-[#0F6E56]/40 text-[#0F6E56] hover:bg-[#0F6E56]/5 transition-colors"
                         >
                           <Plus className="w-3 h-3" />
-                          Configurer mon catalogue
+                          {t('extras.configureCatalog')}
                         </a>
                       ) : catalog.map((item) => (
                         <button
@@ -575,7 +578,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                           className="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-full border border-[#E8ECF0] bg-white hover:border-[#0F6E56] hover:text-[#0F6E56] hover:bg-[#0F6E56]/5 transition-colors disabled:opacity-50"
                         >
                           <span>{item.emoji}</span>
-                          {item.name} · {item.default_price} MAD
+                          {item.name} · {loc.money(item.default_price)}
                         </button>
                       ))}
                       <button
@@ -611,7 +614,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                           />
                           <Input
                             type="number"
-                            placeholder={t('extras.priceMad')}
+                            placeholder={`${t('extras.priceMad')} (${loc.currencySymbol})`}
                             value={customForm.unit_price}
                             onChange={(e) => setCustomForm((p) => ({ ...p, unit_price: e.target.value }))}
                             className="text-sm h-9 bg-white border-[#E8ECF0] rounded-[10px]"
@@ -651,7 +654,7 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
             <div className="space-y-4">
               <div className="flex items-center justify-between py-3 border-b border-[#E8ECF0]">
                 <span className="text-sm text-[#475569]">{t('payments.expectedCash')}</span>
-                <span className="font-semibold text-[#0A1F1C]">{formatCurrency(cashToday)}</span>
+                <span className="font-semibold text-[#0A1F1C]">{loc.money(cashToday)}</span>
               </div>
               <div className="space-y-1.5">
                 <Label className="text-[13px] font-medium text-[#475569]">{t('payments.actualCash')}</Label>
@@ -672,8 +675,8 @@ export function PaymentsClient({ propertyId, todayPayments, pendingBookings, cur
                     {cashDiff === 0
                       ? t('payments.balanced')
                       : cashDiff > 0
-                      ? `${t('payments.surplus')}: ${formatCurrency(cashDiff)}`
-                      : `${t('payments.shortage')}: ${formatCurrency(Math.abs(cashDiff))}`}
+                      ? `${t('payments.surplus')}: ${loc.money(cashDiff)}`
+                      : `${t('payments.shortage')}: ${loc.money(Math.abs(cashDiff))}`}
                   </p>
                 </div>
               )}

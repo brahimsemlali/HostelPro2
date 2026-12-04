@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { BILLING_PLANS } from '@/lib/constants'
-import { todayISO } from '@/lib/dates'
+import { PLATFORM_TZ, todayISO } from '@/lib/dates'
 
 export const PLAN_OPTIONS = BILLING_PLANS.map((p) => ({
   id: p.ls_variant_id,
@@ -94,7 +94,7 @@ export function PaymentDialog({
   const [months, setMonths] = useState(1)
   const [amount, setAmount] = useState(String(PLAN_OPTIONS.find((p) => p.id === initialVariant)!.price))
   const [method, setMethod] = useState('virement')
-  const [paidAt, setPaidAt] = useState(todayISO())
+  const [paidAt, setPaidAt] = useState(todayISO(PLATFORM_TZ))
   const [reference, setReference] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)

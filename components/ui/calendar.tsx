@@ -8,7 +8,10 @@ import {
   type Locale,
 } from "react-day-picker"
 
+import { fr, enGB, es } from "react-day-picker/locale"
+
 import { cn } from "@/lib/utils"
+import { useLang } from "@/app/context/LanguageContext"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, ChevronDownIcon } from "lucide-react"
 
@@ -26,6 +29,10 @@ function Calendar({
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
 }) {
   const defaultClassNames = getDefaultClassNames()
+  // Month and weekday names follow the user's UI language unless a caller
+  // passes its own locale.
+  const { lang } = useLang()
+  const uiLocale = locale ?? (lang === "en" ? enGB : lang === "es" ? es : fr)
 
   return (
     <DayPicker
@@ -37,10 +44,10 @@ function Calendar({
         className
       )}
       captionLayout={captionLayout}
-      locale={locale}
+      locale={uiLocale}
       formatters={{
         formatMonthDropdown: (date) =>
-          date.toLocaleString(locale?.code, { month: "short" }),
+          date.toLocaleString(uiLocale.code, { month: "short" }),
         ...formatters,
       }}
       classNames={{
@@ -162,7 +169,7 @@ function Calendar({
           )
         },
         DayButton: ({ ...props }) => (
-          <CalendarDayButton locale={locale} {...props} />
+          <CalendarDayButton locale={uiLocale} {...props} />
         ),
         WeekNumber: ({ children, ...props }) => {
           return (

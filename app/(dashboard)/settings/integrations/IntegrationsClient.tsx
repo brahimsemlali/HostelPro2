@@ -19,6 +19,7 @@ import {
 import { cn } from '@/lib/utils'
 import { defaultCommissionRate } from '@/lib/constants'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface ParsedEvent {
   uid: string
@@ -41,13 +42,13 @@ interface Props {
   channelConnected?: boolean
 }
 
-function formatDate(d: string) {
-  return new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })
-}
 
 export function IntegrationsClient({ propertyId, savedIcalUrl, lastSync, importedRefs, channelConnected = false }: Props) {
   const router = useRouter()
   const t = useT()
+  const { formatISO } = usePropertyLocale()
+  // check_in_date / check_out_date are calendar dates: never shift them by a zone.
+  const formatDate = (iso: string) => formatISO(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: '2-digit' })
 
   function timeAgo(dateStr: string): string {
     const diff = Date.now() - new Date(dateStr).getTime()

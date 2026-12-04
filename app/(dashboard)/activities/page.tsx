@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { todayISO } from '@/lib/dates'
 import { ActivitiesClient } from './ActivitiesClient'
 
 export default async function ActivitiesPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()
@@ -18,7 +18,7 @@ export default async function ActivitiesPage() {
   }
 
   // Fetch upcoming activities
-  const today = todayISO()
+  const today = todayISO(session.timezone)
   
   const { data: activities } = await supabase
     .from('activities')
@@ -31,7 +31,6 @@ export default async function ActivitiesPage() {
   return (
     <ActivitiesClient 
       propertyId={property.id} 
-      currency={property.currency ?? 'MAD'} 
       initialActivities={activities ?? []} 
     />
   )

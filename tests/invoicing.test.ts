@@ -85,6 +85,8 @@ describe('French amount in words', () => {
   it('adds dirhams and centimes', () => {
     expect(amountInFrenchWords(1)).toBe('un dirham')
     expect(amountInFrenchWords(360.5)).toBe('trois cent soixante dirhams et cinquante centimes')
+    expect(amountInFrenchWords(360.5, 'EUR')).toBe('trois cent soixante euros et cinquante centimes')
+    expect(amountInFrenchWords(80, 'PEN')).toBe('quatre-vingts PEN')
   })
 })
 

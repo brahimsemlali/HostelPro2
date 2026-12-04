@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import { notFound } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { BookingDetailClient } from './BookingDetailClient'
 import { withoutSecrets } from '@/lib/constants'
 import { netReceived } from '@/lib/money'
@@ -14,7 +14,7 @@ export default async function BookingDetailPage({
 }) {
   const { id } = await params
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()

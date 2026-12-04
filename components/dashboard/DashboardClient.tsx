@@ -18,7 +18,7 @@ const AddArrivalModal = dynamic(
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { formatCurrency, formatTime, cn } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { useNow } from '@/hooks/useNow'
 import {
   BedDouble,
@@ -43,7 +43,6 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
-import { BOOKING_SOURCES, PAYMENT_METHODS } from '@/lib/constants'
 import type { Property } from '@/types'
 import { AppLogo } from '@/components/shared/AppLogo'
 import { Input } from '@/components/ui/input'
@@ -56,7 +55,8 @@ import { useSession, useCanDo } from '@/app/context/SessionContext'
 import { useDebouncedCallback } from '@/hooks/useDebouncedCallback'
 import { useT } from '@/app/context/LanguageContext'
 import { logActivity } from '@/lib/activity'
-import { addDaysISO, dateOfInstant, dayRangeUTC, formatISODate, minutesUntilMoroccoTime, todayISO } from '@/lib/dates'
+import { addDaysISO, dateOfInstant, dayRangeUTC, formatISODate, minutesUntilWallTime, todayISO } from '@/lib/dates'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { bedHasOtherOccupant } from '@/lib/bed-status'
 
 type DashboardProperty = Pick<Property, 'id' | 'name' | 'city' | 'check_in_time' | 'check_out_time' | 'currency' | 'review_url'>
@@ -240,6 +240,8 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
   const supabase = createClient()
   const session = useSession()
   const t = useT()
+  const pl = usePropertyLocale()
+  const { timezone: tz, locale, money } = pl
   const setRealtimeConnected = useAppStore((s) => s.setRealtimeConnected)
   const setDirtyBedsCount = useAppStore((s) => s.setDirtyBedsCount)
 
@@ -298,15 +300,15 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
 
   // ── Time & Alert Logic ──
   // null during SSR/hydration: time-based alerts appear right after mount, and
-  // deadlines are Morocco wall-clock times whatever the server's timezone.
+  // deadlines are property wall-clock times whatever the server's timezone.
   const now = useNow()
   const checkInTimeText = property.check_in_time ?? '14:00'
   const ctt_unique = property.check_out_time ?? '11:00'
 
-  const minsToCheckout = now == null ? null : minutesUntilMoroccoTime(ctt_unique, now)
+  const minsToCheckout = now == null ? null : minutesUntilWallTime(ctt_unique, now, tz)
   const isPastCheckOutTime = minsToCheckout != null && minsToCheckout < 0
   const minsPastCheckout = isPastCheckOutTime ? -minsToCheckout : 0
-  const minutesUntilCheckInTime = now == null ? Infinity : Math.max(0, minutesUntilMoroccoTime(checkInTimeText, now))
+  const minutesUntilCheckInTime = now == null ? Infinity : Math.max(0, minutesUntilWallTime(checkInTimeText, now, tz))
 
   const firstUpcomingCheckin = pendingCheckIns[0]
   const showCheckinImminentAlert = pendingCheckIns.length > 0 && minutesUntilCheckInTime <= 120
@@ -347,7 +349,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         if (bkErr || bedErr) throw bkErr ?? bedErr
 
         const guest = booking.guest as { first_name: string; last_name?: string } | null
-        const guestName = guest ? `${guest.first_name}${guest.last_name ? ' ' + guest.last_name : ''}` : 'Client inconnu'
+        const guestName = guest ? `${guest.first_name}${guest.last_name ? ' ' + guest.last_name : ''}` : t('bookings.unknownGuest')
         logActivity({
           propertyId: property.id,
           userId: session?.userId ?? null,
@@ -381,9 +383,9 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
     async (booking: DepartureBooking) => {
       if (checkingOut.has(booking.id)) return
       if ((booking.balance_due ?? 0) > 0.01) {
-        toast.error(`Checkout bloqué — ${formatCurrency(booking.balance_due ?? 0)} non encaissé`, {
-          description: 'Ouvrez la réservation pour encaisser le solde.',
-          action: { label: 'Voir', onClick: () => window.location.href = `/bookings/${booking.id}` },
+        toast.error(t('dashboard.checkoutBlocked').replace('{amount}', money(booking.balance_due ?? 0)), {
+          description: t('dashboard.checkoutBlockedDesc'),
+          action: { label: t('common.view'), onClick: () => window.location.href = `/bookings/${booking.id}` },
         })
         return
       }
@@ -415,7 +417,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         if (bkErr || bedErr) throw bkErr ?? bedErr
 
         const guest = booking.guest as { first_name: string; last_name?: string } | null
-        const guestName = guest ? `${guest.first_name}${guest.last_name ? ' ' + guest.last_name : ''}` : 'Client inconnu'
+        const guestName = guest ? `${guest.first_name}${guest.last_name ? ' ' + guest.last_name : ''}` : t('bookings.unknownGuest')
         logActivity({
           propertyId: property.id,
           userId: session?.userId ?? null,
@@ -439,7 +441,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         })
       }
     },
-    [checkingOut, supabase],
+    [checkingOut, supabase, money, t],
   )
 
   // ── Record-payment modal ──
@@ -453,10 +455,10 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
   function sendPaymentReminder(p: PendingPaymentBooking) {
     const phone = p.guest?.whatsapp ?? p.guest?.phone
     if (!p.guest || !phone) {
-      toast.error('Aucun numéro WhatsApp pour ce client')
+      toast.error(t('bookings.noWhatsApp'))
       return
     }
-    const msg = WHATSAPP_TEMPLATES.payment_reminder.fr(p.guest as unknown as Guest, Math.round(p.balance))
+    const msg = WHATSAPP_TEMPLATES.payment_reminder[pl.lang](p.guest as unknown as Guest, Math.round(p.balance * 100) / 100, { propertyName: property.name, currency: pl.currency })
     // Log the reminder so the owner has a record of who was chased and when —
     // fire-and-forget, never block opening WhatsApp.
     supabase
@@ -478,7 +480,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
     if (!payingBooking) return
     const amountValue = parseFloat(payAmount)
     if (!Number.isFinite(amountValue) || amountValue <= 0) {
-      toast.error('Montant invalide')
+      toast.error(t('payments.invalidAmount'))
       return
     }
     setPaySaving(true)
@@ -505,10 +507,10 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         actionType: 'payment',
         entityType: 'payment',
         entityId: payingBooking.id,
-        description: `Paiement ${amountValue} MAD (${PAYMENT_METHODS[payMethod] ?? payMethod})${guestName ? ` — ${guestName}` : ''}`,
+        description: `${t('payments.type.payment')} ${money(amountValue)} (${t(`payments.${payMethod}`)})${guestName ? ` — ${guestName}` : ''}`,
         meta: { amount: amountValue, method: payMethod, guest_name: guestName },
       })
-      toast.success('Paiement enregistré')
+      toast.success(t('payments.saved'))
       setPayingBooking(null)
       // Immediate refresh — don't wait on the realtime debounce so the row
       // clears and any same-day checkout guard unblocks right away.
@@ -527,7 +529,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
 
   const refreshOccupancy = useCallback(async () => {
     // Local date — matches the server page (avoids UTC off-by-one at midnight in UTC+1)
-    const today = todayISO()
+    const today = todayISO(tz)
     const [bedsRes, arrivalsRes] = await Promise.all([
       supabase.from('beds').select('id, status').eq('property_id', property.id),
       supabase
@@ -548,25 +550,25 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
       ).length
       setDirtyBedsWithArrivalsCount(withArrivals)
     }
-  }, [property.id, setDirtyBedsCount, supabase])
+  }, [property.id, setDirtyBedsCount, supabase, tz])
 
   const refreshRevenue = useCallback(async () => {
-    const today = todayISO()
+    const today = todayISO(tz)
     const tomorrowStr = addDaysISO(today, 1)
     const { data } = await supabase
       .from('payments')
       .select('amount, method, type')
       .eq('property_id', property.id)
       .eq('status', 'completed')
-      .gte('payment_date', dayRangeUTC(today).start)
-      .lt('payment_date', dayRangeUTC(today).end)
+      .gte('payment_date', dayRangeUTC(today, tz).start)
+      .lt('payment_date', dayRangeUTC(today, tz).end)
     if (data) setTodayPayments(data)
-  }, [property.id, supabase])
+  }, [property.id, supabase, tz])
 
   const arrivalSelect = 'id, bed_id, status, source, check_in_date, check_out_date, pre_checkin_completed, pre_checkin_token, arrival_notes, expected_arrival_time, guest:guest_id(first_name, last_name, nationality, phone, whatsapp), bed:bed_id(name, room:room_id(name))'
 
   const refreshArrivals = useCallback(async () => {
-    const today = todayISO()
+    const today = todayISO(tz)
     const tomorrowStr = addDaysISO(today, 1)
     const weekEndStr = addDaysISO(today, 7)
 
@@ -598,10 +600,10 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
     if (todayRes.data) setArrivalsToday(todayRes.data as unknown as ArrivalBooking[])
     if (tomorrowRes.data) setArrivalsTomorrow(tomorrowRes.data as unknown as ArrivalBooking[])
     if (weekRes.data) setArrivalsWeek(weekRes.data as unknown as ArrivalBooking[])
-  }, [property.id, supabase])
+  }, [property.id, supabase, tz])
 
   const refreshDepartures = useCallback(async () => {
-    const today = todayISO()
+    const today = todayISO(tz)
     const { data } = await supabase
       .from('bookings')
       .select(
@@ -623,7 +625,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
       })
       setDeparturesToday(withBalance as unknown as DepartureBooking[])
     }
-  }, [property.id, supabase])
+  }, [property.id, supabase, tz])
 
   const refreshPendingPayments = useCallback(async () => {
     const { data } = await supabase
@@ -668,20 +670,20 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
   }, [property.id, supabase])
 
   const refreshChart = useCallback(async () => {
-    const sevenDaysAgo = addDaysISO(todayISO(), -6)
+    const sevenDaysAgo = addDaysISO(todayISO(tz), -6)
     const { data } = await supabase
       .from('payments')
       .select('amount, method, type, payment_date')
       .eq('property_id', property.id)
       .eq('status', 'completed')
-      .gte('payment_date', dayRangeUTC(sevenDaysAgo).start)
+      .gte('payment_date', dayRangeUTC(sevenDaysAgo, tz).start)
     if (data) {
       const signed = (p: { amount: number; type: string }) => (p.type === 'refund' ? -p.amount : p.amount)
       const built = Array.from({ length: 7 }, (_, i) => {
         const dayStr = addDaysISO(sevenDaysAgo, i)
-        const dayPayments = data.filter((p) => dateOfInstant(p.payment_date) === dayStr)
+        const dayPayments = data.filter((p) => dateOfInstant(p.payment_date, tz) === dayStr)
         return {
-          day: formatISODate(dayStr, { weekday: 'short' }),
+          day: formatISODate(dayStr, { weekday: 'short' }, locale),
           revenue: dayPayments.reduce((s, p) => s + signed(p), 0),
           cash: dayPayments.filter((p) => p.method === 'cash').reduce((s, p) => s + signed(p), 0),
           virement: dayPayments
@@ -692,10 +694,10 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
       })
       setChartData(built)
     }
-  }, [property.id, supabase])
+  }, [property.id, supabase, tz, locale])
 
   const refreshForecast = useCallback(async () => {
-    const today = todayISO()
+    const today = todayISO(tz)
     const sevenDaysLater = addDaysISO(today, 6)
     const { data } = await supabase
       .from('bookings')
@@ -713,14 +715,14 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         ).length
         return {
           date: dayStr,
-          label: i === 0 ? t('dashboard.todayShort') : formatISODate(dayStr, { weekday: 'short' }),
+          label: i === 0 ? t('dashboard.todayShort') : formatISODate(dayStr, { weekday: 'short' }, locale),
           occupied,
           total,
         }
       })
       setForecastDays(days)
     }
-  }, [property.id, supabase])
+  }, [property.id, supabase, tz, locale])
 
   // ── Realtime subscriptions ──
 
@@ -884,17 +886,17 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
               <div className="flex-1 min-w-0">
                 <p className={`text-sm font-bold ${trialDaysLeft <= 7 ? 'text-amber-900' : 'text-teal-900'}`}>
                   {trialDaysLeft === 0
-                    ? 'Votre essai gratuit se termine aujourd\'hui'
-                    : `${trialDaysLeft} jour${trialDaysLeft > 1 ? 's' : ''} restant${trialDaysLeft > 1 ? 's' : ''} dans votre essai gratuit`}
+                    ? t('dashboard.trial.endsToday')
+                    : t(trialDaysLeft > 1 ? 'dashboard.trial.daysLeft.plural' : 'dashboard.trial.daysLeft.singular').replace('{n}', String(trialDaysLeft))}
                 </p>
                 <p className={`text-xs mt-0.5 ${trialDaysLeft <= 7 ? 'text-amber-700' : 'text-teal-700'}`}>
-                  Choisissez un plan pour continuer après la période d&apos;essai — cliquez pour voir les offres
+                  {t('dashboard.trial.choosePlan')}
                 </p>
               </div>
               <div className={`text-xs font-bold px-3 py-1.5 rounded-xl flex-shrink-0 ${
                 trialDaysLeft <= 7 ? 'bg-amber-100 text-amber-700' : 'bg-teal-100 text-teal-700'
               }`}>
-                Voir les plans
+                {t('dashboard.trial.seePlans')}
               </div>
             </div>
           </Link>
@@ -908,15 +910,15 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-orange-900">
                   {lowStockItems.length > 1
-                    ? `${lowStockItems.length} articles en stock bas`
-                    : '1 article en stock bas'}
+                    ? t('dashboard.lowStock.plural').replace('{n}', String(lowStockItems.length))
+                    : t('dashboard.lowStock.singular')}
                 </p>
                 <p className="text-xs mt-0.5 text-orange-700 truncate">
-                  {lowStockItems.slice(0, 4).join(' · ')}{lowStockItems.length > 4 ? '…' : ''} — cliquez pour réapprovisionner
+                  {lowStockItems.slice(0, 4).join(' · ')}{lowStockItems.length > 4 ? '…' : ''} — {t('dashboard.lowStock.restock')}
                 </p>
               </div>
               <div className="text-xs font-bold px-3 py-1.5 rounded-xl flex-shrink-0 bg-orange-100 text-orange-700">
-                Inventaire
+                {t('dashboard.lowStock.inventory')}
               </div>
             </div>
           </Link>
@@ -973,12 +975,12 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
               <div className="flex-1 min-w-0">
                 <p className="text-base font-black text-orange-900 tracking-tight">
                   {pendingPayments.length === 1
-                    ? '1 client a un solde impayé'
-                    : `${pendingPayments.length} clients ont un solde impayé`}
+                    ? t('dashboard.unpaid.singular')
+                    : t('dashboard.unpaid.plural').replace('{n}', String(pendingPayments.length))}
                 </p>
                 <p className="text-xs font-medium text-orange-700 mt-0.5 uppercase tracking-wide">
-                  💰 Total à encaisser :{' '}
-                  {formatCurrency(pendingPayments.reduce((s, p) => s + p.balance, 0))}
+                  💰 {t('dashboard.unpaid.totalToCollect')}{' '}
+                  {money(pendingPayments.reduce((s, p) => s + p.balance, 0))}
                 </p>
               </div>
             </div>
@@ -1000,19 +1002,19 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                       </span>
                       <span className="flex items-center gap-2 flex-shrink-0">
                         <span className="text-sm font-black text-orange-700">
-                          {formatCurrency(p.balance)}
+                          {money(p.balance)}
                           {' '}
-                          <span className="text-xs font-medium text-orange-500">→ checkout {new Date(p.check_out_date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}</span>
+                          <span className="text-xs font-medium text-orange-500">→ checkout {pl.formatISO(p.check_out_date, { day: '2-digit', month: '2-digit' })}</span>
                         </span>
-                        <span className="text-[11px] font-bold uppercase tracking-wide text-white bg-orange-600 rounded-full px-2 py-0.5">Encaisser</span>
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-white bg-orange-600 rounded-full px-2 py-0.5">{t('dashboard.collect')}</span>
                       </span>
                     </button>
                     {hasPhone && (
                       <button
                         type="button"
                         onClick={() => sendPaymentReminder(p)}
-                        title="Relancer sur WhatsApp"
-                        aria-label={`Relancer ${p.guest?.first_name ?? ''} sur WhatsApp`}
+                        title={t('dashboard.remindWhatsApp')}
+                        aria-label={`${t('dashboard.remindWhatsApp')} — ${p.guest?.first_name ?? ''}`}
                         className="flex-shrink-0 grid place-items-center w-7 h-7 rounded-full bg-white text-[#25D366] border border-orange-200 hover:bg-[#25D366] hover:text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#25D366]"
                       >
                         <MessageCircle className="w-4 h-4" />
@@ -1026,7 +1028,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                   href="/payments?tab=pending"
                   className="flex items-center justify-center gap-1 pt-1 text-xs font-bold text-orange-700 hover:text-orange-900 hover:underline"
                 >
-                  + {pendingPayments.length - 5} {pendingPayments.length - 5 > 1 ? 'autres clients' : 'autre client'} · voir tout
+                  + {pendingPayments.length - 5} {pendingPayments.length - 5 > 1 ? t('dashboard.unpaid.otherGuests') : t('dashboard.unpaid.otherGuest')} · {t('dashboard.seeAll')}
                   <ArrowRight className="w-3 h-3" />
                 </Link>
               )}
@@ -1049,8 +1051,8 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
         {canViewRevenue && (
           <MetricCard
             title={t('dashboard.revenue')}
-            value={formatCurrency(todayRevenue)}
-            subtitle={`${formatCurrency(cashToday)} ${t('dashboard.metric.inCash')}`}
+            value={money(todayRevenue)}
+            subtitle={`${money(cashToday)} ${t('dashboard.metric.inCash')}`}
             icon={DollarSign}
             accentColor="#3b82f6"
             animate
@@ -1115,7 +1117,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">{t('dashboard.bedLabel')}: {booking.bed?.name ?? '?'}</p>
                                {(booking.balance_due ?? 0) > 0.01 && (
                                  <p className="text-[10px] font-black text-orange-600 uppercase tracking-wider mt-0.5">
-                                   💰 {formatCurrency(booking.balance_due ?? 0)} à encaisser
+                                   💰 {t('dashboard.toCollect').replace('{amount}', money(booking.balance_due ?? 0))}
                                  </p>
                                )}
                             </div>
@@ -1158,7 +1160,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                                  : 'border-indigo-100 text-indigo-600 hover:bg-indigo-600 hover:text-white'
                              )}
                            >
-                             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : (booking.balance_due ?? 0) > 0.01 ? '💰 Impayé' : t('dashboard.checkoutNow')}
+                             {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : (booking.balance_due ?? 0) > 0.01 ? `💰 ${t('dashboard.unpaidBadge')}` : t('dashboard.checkoutNow')}
                            </Button>
                          </div>
                       </div>
@@ -1194,7 +1196,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                            <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between mb-0.5">
                                  <p className="text-[11px] font-semibold text-[#94A3B8] leading-none">{log.staff_name || t('dashboard.system')}</p>
-                                 <p className="text-[10px] text-[#94A3B8]">{formatTime(log.created_at)}</p>
+                                 <p className="text-[10px] text-[#94A3B8]">{pl.formatTime(log.created_at)}</p>
                               </div>
                               <p className="text-sm font-semibold text-[#0A1F1C] leading-snug">{log.description}</p>
                            </div>
@@ -1233,7 +1235,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
       <Dialog open={payingBooking !== null} onOpenChange={(o) => { if (!o) setPayingBooking(null) }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Encaisser un paiement</DialogTitle>
+            <DialogTitle>{t('dashboard.pay.title')}</DialogTitle>
           </DialogHeader>
           {payingBooking && (
             <div className="space-y-4">
@@ -1242,14 +1244,14 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                   {payingBooking.guest?.first_name} {payingBooking.guest?.last_name}
                 </p>
                 <div className="mt-2 flex items-center justify-between text-xs font-medium text-orange-700">
-                  <span>Total : {formatCurrency(payingBooking.total_price)}</span>
-                  <span>Payé : {formatCurrency(payingBooking.total_paid)}</span>
-                  <span className="font-black">Reste : {formatCurrency(payingBooking.balance)}</span>
+                  <span>{t('common.total')} : {money(payingBooking.total_price)}</span>
+                  <span>{t('dashboard.pay.paid')} : {money(payingBooking.total_paid)}</span>
+                  <span className="font-black">{t('dashboard.pay.remaining')} : {money(payingBooking.balance)}</span>
                 </div>
               </div>
 
               <div className="space-y-2">
-                <Label>Montant à encaisser (MAD) *</Label>
+                <Label>{t('checkin.step4.amount')} ({pl.currencySymbol}) *</Label>
                 <Input
                   type="number"
                   inputMode="decimal"
@@ -1270,12 +1272,12 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                   onClick={() => setPayAmount(String(Math.round(payingBooking.balance * 100) / 100))}
                   className="text-xs font-semibold text-[#0F6E56] hover:underline"
                 >
-                  Régler le solde entier ({formatCurrency(payingBooking.balance)})
+                  {t('dashboard.pay.payFull')} ({money(payingBooking.balance)})
                 </button>
               </div>
 
               <div className="space-y-2">
-                <Label>Méthode de paiement</Label>
+                <Label>{t('checkin.step4.method')}</Label>
                 <div className="grid grid-cols-3 gap-2">
                   {(['cash', 'virement', 'cmi', 'wave', 'other'] as const).map((k) => (
                     <button
@@ -1289,7 +1291,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                           : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300',
                       )}
                     >
-                      {PAYMENT_METHODS[k]}
+                      {t(`payments.${k}`)}
                     </button>
                   ))}
                 </div>
@@ -1302,20 +1304,20 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                 if (payMethod === 'cash' && remaining < -0.01) {
                   return (
                     <p className="text-sm font-bold text-blue-700 bg-blue-50 rounded-xl px-3 py-2 text-center">
-                      💵 Rendu à donner : {formatCurrency(-remaining)}
+                      💵 {t('checkin.step4.change')} : {money(-remaining)}
                     </p>
                   )
                 }
                 if (remaining > 0.01) {
                   return (
                     <p className="text-sm font-semibold text-orange-700 bg-orange-50 rounded-xl px-3 py-2 text-center">
-                      Restera à payer : {formatCurrency(remaining)}
+                      {t('dashboard.pay.willRemain')} : {money(remaining)}
                     </p>
                   )
                 }
                 return (
                   <p className="text-sm font-bold text-green-700 bg-green-50 rounded-xl px-3 py-2 text-center">
-                    ✓ Solde entièrement réglé
+                    ✓ {t('dashboard.pay.fullyPaid')}
                   </p>
                 )
               })()}
@@ -1325,7 +1327,7 @@ export function DashboardCommandCenter({ property, initialData, trialDaysLeft, l
                 onClick={handleRecordPayment}
                 disabled={paySaving}
               >
-                {paySaving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Enregistrer le paiement'}
+                {paySaving ? <Loader2 className="w-4 h-4 animate-spin" /> : t('dashboard.pay.save')}
               </Button>
             </div>
           )}

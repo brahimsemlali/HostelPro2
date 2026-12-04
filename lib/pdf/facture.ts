@@ -3,10 +3,14 @@
 // later prints exactly what was issued.
 //
 // Helvetica (jsPDF built-in) is WinAnsi-only: keep this document Latin-script
-// and format numbers with formatAmount() (plain spaces), never Intl.
+// and format numbers with formatAmount() / formatMoneyPdf() (plain spaces).
+//
+// The snapshot has no currency column: callers pass the property currency
+// (defaults to MAD, the only market with legal invoicing today).
 
 import type { jsPDF as JsPDF } from 'jspdf'
 import { amountInFrenchWords, formatAmount, PAYMENT_METHOD_LABELS, type Invoice } from '@/lib/invoicing'
+import { formatMoneyPdf, DEFAULT_CURRENCY } from '@/lib/locale'
 
 const TEAL: [number, number, number] = [15, 110, 86]
 const GREY: [number, number, number] = [100, 100, 100]
@@ -17,15 +21,14 @@ function isoToFr(d: string | null | undefined): string {
   return `${day}/${m}/${y}`
 }
 
-const mad = (n: number) => `${formatAmount(n)} MAD`
-
 /** City only when the address does not already end with / contain it. */
 function cityIfMissing(address: string | null, city: string | null): string | null {
   if (!city) return null
   return address && address.toLowerCase().includes(city.trim().toLowerCase()) ? null : city
 }
 
-export async function buildFacturePdf(inv: Invoice): Promise<JsPDF> {
+export async function buildFacturePdf(inv: Invoice, currency: string = DEFAULT_CURRENCY): Promise<JsPDF> {
+  const money = (n: number) => formatMoneyPdf(n, currency, 'fr')
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const W = 210, M = 14, R = W - M
@@ -138,23 +141,23 @@ export async function buildFacturePdf(inv: Invoice): Promise<JsPDF> {
     y += bold ? 7 : 5.5
   }
   if (showVat) {
-    row('Total HT', mad(inv.total_ht))
-    for (const v of inv.vat_breakdown) row(`TVA ${v.rate} %`, mad(v.tva))
+    row('Total HT', money(inv.total_ht))
+    for (const v of inv.vat_breakdown) row(`TVA ${v.rate} %`, money(v.tva))
   }
-  if (inv.tourist_tax !== 0) row('Taxe de séjour', mad(inv.tourist_tax))
+  if (inv.tourist_tax !== 0) row('Taxe de séjour', money(inv.tourist_tax))
   doc.setDrawColor(200, 200, 200).line(tx, y - 3, R, y - 3)
   y += 1.5
-  row(showVat ? 'TOTAL TTC' : 'TOTAL', mad(inv.total_ttc), true)
+  row(showVat ? 'TOTAL TTC' : 'TOTAL', money(inv.total_ttc), true)
   if (!isAvoir) {
-    row('Montant encaissé', mad(inv.amount_paid), false, TEAL)
+    row('Montant encaissé', money(inv.amount_paid), false, TEAL)
     const due = Math.round((inv.total_ttc - inv.amount_paid) * 100) / 100
-    if (due > 0) row('Reste à payer', mad(due), true, [200, 50, 50])
+    if (due > 0) row('Reste à payer', money(due), true, [200, 50, 50])
   }
 
   // ── Legal mentions ───────────────────────────────────────────
   y += 4
   doc.setTextColor(0, 0, 0).setFont('helvetica', 'normal').setFontSize(9)
-  const words = `${isAvoir ? 'Arrêté le présent avoir' : 'Arrêtée la présente facture'} à la somme de : ${amountInFrenchWords(inv.total_ttc)}${showVat ? ' TTC' : ''}.`
+  const words = `${isAvoir ? 'Arrêté le présent avoir' : 'Arrêtée la présente facture'} à la somme de : ${amountInFrenchWords(inv.total_ttc, currency)}${showVat ? ' TTC' : ''}.`
   const wrapped = doc.splitTextToSize(words, W - 2 * M) as string[]
   ensure(wrapped.length * 4.5 + 2)
   doc.text(wrapped, M, y)
@@ -195,7 +198,7 @@ export async function buildFacturePdf(inv: Invoice): Promise<JsPDF> {
   return doc
 }
 
-export async function downloadFacturePdf(inv: Invoice): Promise<void> {
-  const doc = await buildFacturePdf(inv)
+export async function downloadFacturePdf(inv: Invoice, currency?: string): Promise<void> {
+  const doc = await buildFacturePdf(inv, currency)
   doc.save(`${inv.number}.pdf`)
 }

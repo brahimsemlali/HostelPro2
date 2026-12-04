@@ -19,6 +19,7 @@ import type { Room, Bed, RoomType } from '@/types'
 import { RoomTypesCard } from './RoomTypesCard'
 import { Plus, Loader2, Trash2 } from 'lucide-react'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface Props {
   propertyId: string
@@ -31,12 +32,13 @@ interface Props {
 export function RoomsClient({ propertyId, rooms, beds, roomTypes }: Props) {
   const router = useRouter()
   const t = useT()
+  const { money, currencySymbol } = usePropertyLocale()
   const [loading, setLoading] = useState(false)
   const [roomDialog, setRoomDialog] = useState(false)
   const [bedDialog, setBedDialog] = useState(false)
   const [roomForm, setRoomForm] = useState({ name: '', type: 'dorm', gender_policy: 'mixed' })
   const [bedForm, setBedForm] = useState({
-    name: '', room_id: '', bunk_position: '', base_price: '120',
+    name: '', room_id: '', bunk_position: '', base_price: '',
   })
 
   async function createRoom() {
@@ -75,7 +77,7 @@ export function RoomsClient({ propertyId, rooms, beds, roomTypes }: Props) {
       if (error) throw error
       toast.success(t('rooms.bedCreated'))
       setBedDialog(false)
-      setBedForm({ name: '', room_id: '', bunk_position: '', base_price: '120' })
+      setBedForm({ name: '', room_id: '', bunk_position: '', base_price: '' })
       router.refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('common.error'))
@@ -189,11 +191,11 @@ export function RoomsClient({ propertyId, rooms, beds, roomTypes }: Props) {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>{t('rooms.pricePerNight')}</Label>
+                  <Label>{t('rooms.pricePerNightLabel')} ({currencySymbol})</Label>
                   <Input type="number" value={bedForm.base_price} onChange={(e) => setBedForm(p => ({ ...p, base_price: e.target.value }))} />
                 </div>
               </div>
-              <Button className="w-full bg-[#0F6E56] hover:bg-[#0c5a46]" onClick={createBed} disabled={loading || !bedForm.name || !bedForm.room_id}>
+              <Button className="w-full bg-[#0F6E56] hover:bg-[#0c5a46]" onClick={createBed} disabled={loading || !bedForm.name || !bedForm.room_id || !(parseFloat(bedForm.base_price) > 0)}>
                 {loading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null} {t('common.create')}
               </Button>
             </div>
@@ -235,7 +237,7 @@ export function RoomsClient({ propertyId, rooms, beds, roomTypes }: Props) {
                     <div key={bed.id} className="rounded-lg border p-2 flex items-center justify-between">
                       <div>
                         <p className="text-sm font-medium">{bed.name}</p>
-                        <p className="text-xs text-muted-foreground">{bed.base_price} MAD</p>
+                        <p className="text-xs text-muted-foreground">{money(Number(bed.base_price))}</p>
                       </div>
                       <Button variant="ghost" size="icon" onClick={() => deleteBed(bed.id)} aria-label={t('common.delete')} className="text-muted-foreground hover:text-destructive h-6 w-6">
                         <Trash2 className="w-3 h-3" />

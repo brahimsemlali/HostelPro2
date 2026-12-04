@@ -8,7 +8,8 @@ import { createClient } from '@/lib/supabase/client'
 import { useAppStore } from '@/stores/app.store'
 import { Button } from '@/components/ui/button'
 import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import { cn, isBedConflictError, isRoomTypeFullError, todayISO } from '@/lib/utils'
+import { cn, isBedConflictError, isRoomTypeFullError } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { addDaysISO, diffDaysISO } from '@/lib/dates'
 import { toast } from 'sonner'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -79,6 +80,7 @@ function normalizeGuest(raw: unknown): GuestLike | null {
 export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings: initialBookings, startDate, endDate }: Props) {
   const router = useRouter()
   const t = useT()
+  const pl = usePropertyLocale()
   const isMobile = useIsMobile()
   const setRealtimeConnected = useAppStore((s) => s.setRealtimeConnected)
 
@@ -87,7 +89,7 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null)
 
   const dates = getDates(startDate, endDate)
-  const today = todayISO()
+  const today = pl.today()
 
   // Flatten beds to assign deterministic Y indexes and insert room headers
   const flatBeds = useMemo(() => {
@@ -279,7 +281,7 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
           const rolledBack = await refreshBookings()
           if (!rolledBack) router.refresh()
         } else {
-          const priceInfo = priceChanged ? ` · ${newNights} ${newNights > 1 ? t('common.nights') : t('common.night')} = ${newTotalPrice} MAD` : ''
+          const priceInfo = priceChanged ? ` · ${newNights} ${newNights > 1 ? t('common.nights') : t('common.night')} = ${pl.money(newTotalPrice)}` : ''
           toast.success(`${t('calendar.bookingUpdated')}${priceInfo}`)
         }
       }
@@ -292,7 +294,7 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
     }
-  }, [dragState, delta, flatBeds, bookings, refreshBookings])
+  }, [dragState, delta, flatBeds, bookings, refreshBookings, pl])
 
   // Debounced so event bursts coalesce into one window refetch, not one per event.
   const debouncedRefreshBookings = useDebouncedCallback(refreshBookings)
@@ -350,9 +352,9 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
           <div className="flex items-center gap-3">
             <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl hover:bg-muted/50" onClick={() => navigate('prev')} aria-label={t('calendar.prevPeriod')}><ChevronLeft className="w-4 h-4" /></Button>
             <span className="text-[13px] font-black uppercase tracking-widest text-muted-foreground">
-              {new Date(startDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}
+              {pl.formatISO(startDate, { day: 'numeric', month: 'short' })}
               {' — '}
-              {new Date(endDate).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+              {pl.formatISO(endDate, { day: 'numeric', month: 'short', year: 'numeric' })}
             </span>
             <Button variant="ghost" size="icon" className="h-8 w-8 rounded-xl hover:bg-muted/50" onClick={() => navigate('next')} aria-label={t('calendar.nextPeriod')}><ChevronRight className="w-4 h-4" /></Button>
             
@@ -402,9 +404,11 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
             {t('calendar.rooms')}
           </div>
           {dates.map((d) => {
-            const date = new Date(d)
+            // 'YYYY-MM-DD' parses as UTC midnight: read it with UTC getters so
+            // the browser's own zone never shifts the day.
+            const date = new Date(`${d}T00:00:00Z`)
             const isToday = d === today
-            const isWeekend = date.getDay() === 0 || date.getDay() === 6
+            const isWeekend = date.getUTCDay() === 0 || date.getUTCDay() === 6
             return (
               <div 
                 key={d} 
@@ -415,10 +419,10 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
                 style={{ width: CELL_WIDTH, height: ROW_HEIGHT }}
               >
                 <div className={cn("text-[9px] uppercase font-black tracking-widest", isToday ? "text-[#0F6E56]" : "text-muted-foreground/40")}>
-                  {date.toLocaleDateString('fr-FR', { weekday: 'short' }).slice(0, 3)}
+                  {pl.formatISO(d, { weekday: 'short' }).slice(0, 3)}
                 </div>
                 <div className={cn('text-[15px] font-black tracking-tight leading-none', isToday ? 'text-[#0F6E56]' : 'text-[#0A1F1C]')}>
-                  {date.getDate()}
+                  {date.getUTCDate()}
                 </div>
               </div>
             )
@@ -550,11 +554,11 @@ export function CalendarClient({ propertyId, rooms, beds: initialBeds, bookings:
                         const dragPrice = (dragBed?.base_price ?? 0) * dragNights
                         return (
                           <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 bg-black/80 backdrop-blur-md text-white text-[10px] font-black px-3 py-1.5 rounded-full shadow-2xl whitespace-nowrap z-[100] animate-in fade-in slide-in-from-bottom-2">
-                             {new Date(checkIn).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} 
+                             {pl.formatISO(checkIn, { day: 'numeric', month: 'short' })} 
                              {' → '} 
-                             {new Date(checkOut).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}
+                             {pl.formatISO(checkOut, { day: 'numeric', month: 'short' })}
                              {' ('}{dragNights} {dragNights > 1 ? t('common.nights') : t('common.night')}{')'}
-                             {dragPrice > 0 && <span className="ml-1 text-emerald-300"> · {dragPrice} MAD</span>}
+                             {dragPrice > 0 && <span className="ml-1 text-emerald-300"> · {pl.money(dragPrice)}</span>}
                           </div>
                         )
                       })()}

@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { todayISO } from '@/lib/utils'
 import { HousekeepingClient } from './HousekeepingClient'
 
 export default async function HousekeepingPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
 
   const supabase = await createClient()
 
@@ -19,7 +19,7 @@ export default async function HousekeepingPage() {
     else redirect('/login?error=service_unavailable')
   }
 
-  const today = todayISO()
+  const today = todayISO(session.timezone)
 
   // Build tasks query — housekeeping only sees their own tasks
   // Explicit columns + limit: completed tasks accumulate daily and this

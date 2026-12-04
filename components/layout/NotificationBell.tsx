@@ -4,8 +4,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useSession, useCanDo } from '@/app/context/SessionContext'
 import { useT } from '@/app/context/LanguageContext'
-import { cn, formatTime } from '@/lib/utils'
-import { PROPERTY_TZ } from '@/lib/dates'
+import { cn } from '@/lib/utils'
+import { usePropertyLocale, type PropertyLocaleApi } from '@/app/context/PropertyLocaleContext'
 import {
   Bell,
   BellOff,
@@ -41,17 +41,17 @@ const NOTIF_ICONS: Record<string, { Icon: React.ElementType; bg: string; color: 
   default:              { Icon: Activity,     bg: 'bg-gray-100',     color: 'text-gray-500' },
 }
 
-function notifTime(iso: string): string {
-  const d = new Date(iso)
-  const today = new Date()
-  if (d.toDateString() === today.toDateString()) return formatTime(d)
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: PROPERTY_TZ })
+/** Today's entries show the time, older ones the date — both in the property's zone. */
+function notifTime(iso: string, pl: PropertyLocaleApi): string {
+  if (pl.dateOf(iso) === pl.today()) return pl.formatTime(iso)
+  return new Date(iso).toLocaleDateString(pl.locale, { day: '2-digit', month: '2-digit', timeZone: pl.timezone })
 }
 
 export function NotificationBell() {
   const session = useSession()
   const canViewRevenue = useCanDo('view_revenue')
   const t = useT()
+  const pl = usePropertyLocale()
   const propertyId = session?.propertyId
   const seenKey = `hp-notif-seen-${propertyId}`
 
@@ -180,7 +180,7 @@ export function NotificationBell() {
                             {n.staff_name || t('dashboard.system')}
                           </p>
                           <p className="text-[10px] text-[#94A3B8] leading-none flex-shrink-0">
-                            {notifTime(n.created_at)}
+                            {notifTime(n.created_at, pl)}
                           </p>
                         </div>
                         <p className="text-[13px] font-medium text-[#0A1F1C] leading-snug line-clamp-2">

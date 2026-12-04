@@ -1,10 +1,11 @@
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
-import { getUserSession, createAdminClient } from '@/lib/supabase/server'
+import { getUserSession, createAdminClient, redirectWithoutSession } from '@/lib/supabase/server'
 import { isSubscriptionBlocked } from '@/lib/billing'
 
 export const metadata: Metadata = {
+  title: 'Sweet Reservation',
   robots: { index: false, follow: false },
 }
 import { Sidebar } from '@/components/layout/Sidebar'
@@ -21,7 +22,7 @@ export default async function DashboardLayout({
   children: React.ReactNode
 }) {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
 
   const headersList = await headers()
   const pathname = headersList.get('x-pathname') ?? ''

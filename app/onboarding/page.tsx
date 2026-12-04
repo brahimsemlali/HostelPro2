@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -11,7 +11,10 @@ import { cn } from '@/lib/utils'
 import { Check, ChevronRight, ChevronLeft, Loader2, Plus, Trash2, Bed } from 'lucide-react'
 import { AppLogo } from '@/components/shared/AppLogo'
 import { useLang, useT } from '@/app/context/LanguageContext'
-import type { Lang } from '@/lib/i18n'
+import { isLang } from '@/lib/i18n'
+import { DEFAULT_LOCALE, currencySymbol, formatMoney, guessLocaleFromBrowser, type PropertyLocale } from '@/lib/locale'
+import { savePropertyLocale } from '@/lib/property-locale-save'
+import { LanguagePicker, RegionFields } from '@/components/shared/LocalePickers'
 
 type Step = 0 | 1 | 2 | 3
 
@@ -20,18 +23,28 @@ interface RoomDef {
   name: string
   type: 'dorm' | 'private'
   beds: number
-  price: number
+  /** Text so the field can start empty: prices depend on the currency. */
+  price: string
 }
 
 function uid() {
   return Math.random().toString(36).slice(2)
 }
 
-const DEFAULT_ROOMS: RoomDef[] = [
-  { id: uid(), name: 'Dortoir A', type: 'dorm', beds: 6, price: 120 },
-  { id: uid(), name: 'Dortoir B', type: 'dorm', beds: 6, price: 120 },
-  { id: uid(), name: 'Chambre Privée 1', type: 'private', beds: 2, price: 350 },
-]
+// Built when the owner first reaches the rooms step, in the language chosen
+// on step 0. Dorm names end in a single letter so beds become A1…A6.
+function defaultRooms(t: (key: string) => string): RoomDef[] {
+  return [
+    { id: uid(), name: t('onboarding.defaultRoom.dormA'), type: 'dorm', beds: 6, price: '' },
+    { id: uid(), name: t('onboarding.defaultRoom.dormB'), type: 'dorm', beds: 6, price: '' },
+    { id: uid(), name: t('onboarding.defaultRoom.private1'), type: 'private', beds: 2, price: '' },
+  ]
+}
+
+function priceOk(price: string): boolean {
+  const n = parseFloat(price.replace(',', '.'))
+  return Number.isFinite(n) && n > 0
+}
 
 export default function OnboardingPage() {
   const t = useT()
@@ -41,17 +54,33 @@ export default function OnboardingPage() {
 
   const [property, setProperty] = useState({
     name: '',
-    city: 'Agadir',
+    city: '',
     phone: '',
     wifi_password: '',
   })
 
-  const [rooms, setRooms] = useState<RoomDef[]>(DEFAULT_ROOMS)
+  const [rooms, setRooms] = useState<RoomDef[]>([])
+  const [locale, setLocale] = useState<PropertyLocale>(DEFAULT_LOCALE)
+  // Once the owner picks a language, choosing a country no longer changes it.
+  const [langTouched, setLangTouched] = useState(false)
+
+  // Browser guess after mount (the server has no navigator / browser zone).
+  useEffect(() => {
+    const g = guessLocaleFromBrowser()
+    setLocale({ country: g.country, currency: g.currency, timezone: g.timezone })
+  }, [])
+
+  const symbol = currencySymbol(locale.currency, lang)
+
+  function goToRooms() {
+    setRooms(prev => (prev.length ? prev : defaultRooms(t)))
+    setStep(2)
+  }
 
   function addRoom() {
     setRooms(prev => [
       ...prev,
-      { id: uid(), name: `Chambre ${prev.length + 1}`, type: 'dorm', beds: 4, price: 120 },
+      { id: uid(), name: t('onboarding.defaultRoom.newRoom').replace('{n}', String(prev.length + 1)), type: 'dorm', beds: 4, price: '' },
     ])
   }
 
@@ -64,13 +93,14 @@ export default function OnboardingPage() {
   }
 
   const totalBeds = rooms.reduce((sum, r) => sum + r.beds, 0)
+  const pricesOk = rooms.every(r => priceOk(r.price))
 
   async function handleFinish() {
     setLoading(true)
     try {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Non connecté')
+      if (!user) throw new Error(t('onboarding.notLoggedIn'))
 
       // Build the full rooms+beds payload (bed-naming logic stays here); the DB
       // function inserts property/rooms/beds/staff/trial in one transaction.
@@ -88,7 +118,7 @@ export default function OnboardingPage() {
           beds: Array.from({ length: roomDef.beds }, (_, i) => ({
             name: `${prefix}${i + 1}`,
             bunk_position: bunkable ? (i % 2 === 0 ? 'bottom' : 'top') : null,
-            base_price: roomDef.price,
+            base_price: parseFloat(roomDef.price.replace(',', '.')),
             status: 'available',
           })),
         }
@@ -99,7 +129,7 @@ export default function OnboardingPage() {
 
       const { error } = await supabase.rpc('create_property_with_setup', {
         p_name: property.name,
-        p_city: property.city,
+        p_city: property.city.trim(),
         p_phone: property.phone || null,
         p_wifi: property.wifi_password || null,
         p_lang: lang,
@@ -108,13 +138,17 @@ export default function OnboardingPage() {
         p_rooms: roomsPayload,
       })
 
-      if (error) {
-        // Already onboarded (e.g. double-submit / stale tab) — just go in.
-        if (error.message.includes('property_exists')) {
-          window.location.href = '/dashboard'
-          return
-        }
-        throw new Error(error.message)
+      // 'property_exists': already created (double-submit, or a retry after the
+      // locale update below failed) — only the locale update is left to do.
+      if (error && !error.message.includes('property_exists')) throw new Error(error.message)
+
+      // The RPC (027) knows nothing about currency / zone / country: set them
+      // now. On failure stay here so the owner can retry; never fall back to
+      // MAD silently. 'currency_only' = migration 040 not applied yet.
+      const saved = await savePropertyLocale(supabase, { column: 'owner_id', value: user.id }, locale)
+      if (saved === 'error') {
+        toast.error(t('onboarding.localeError'))
+        return
       }
 
       toast.success(t('onboarding.success'))
@@ -125,11 +159,6 @@ export default function OnboardingPage() {
       setLoading(false)
     }
   }
-
-  const langOptions: { value: Lang; label: string; flag: string; desc: string }[] = [
-    { value: 'fr', label: 'Français', flag: '🇫🇷', desc: 'Interface en français' },
-    { value: 'en', label: 'English',  flag: '🇬🇧', desc: 'English interface' },
-  ]
 
   return (
     <div className="min-h-screen bg-muted/30 flex items-center justify-center p-4">
@@ -144,33 +173,21 @@ export default function OnboardingPage() {
           <Card>
             <CardContent className="p-6 space-y-6">
               <div className="space-y-1 text-center">
-                <h2 className="text-xl font-medium">{t('onboarding.lang.title')}</h2>
-                <p className="text-sm text-muted-foreground">{t('onboarding.lang.subtitle')}</p>
+                <h2 className="text-xl font-medium">{t('onboarding.region.title')}</h2>
+                <p className="text-sm text-muted-foreground">{t('onboarding.region.subtitle')}</p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                {langOptions.map(({ value, label, flag, desc }) => (
-                  <button
-                    key={value}
-                    onClick={() => setLang(value)}
-                    className={cn(
-                      'flex flex-col items-center gap-2 p-5 rounded-2xl border-2 transition-all duration-200',
-                      lang === value
-                        ? 'border-[#0F6E56] bg-[#0F6E56]/5'
-                        : 'border-border hover:border-[#0F6E56]/40 hover:bg-muted/50',
-                    )}
-                  >
-                    <span className="text-3xl">{flag}</span>
-                    <span className="font-semibold text-[15px]">{label}</span>
-                    <span className="text-xs text-muted-foreground">{desc}</span>
-                    {lang === value && (
-                      <div className="w-5 h-5 rounded-full bg-[#0F6E56] flex items-center justify-center">
-                        <Check className="w-3 h-3 text-white" />
-                      </div>
-                    )}
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <p className="text-[13px] font-medium text-[#475569]">{t('locale.language')}</p>
+                <LanguagePicker value={lang} onChange={(v) => { setLang(v); setLangTouched(true) }} />
               </div>
+
+              <RegionFields
+                value={locale}
+                onChange={setLocale}
+                lang={lang}
+                onSuggestLang={(l) => { if (!langTouched && isLang(l)) setLang(l) }}
+              />
 
               <Button
                 className="w-full bg-[#0F6E56] hover:bg-[#0c5a46]"
@@ -220,7 +237,7 @@ export default function OnboardingPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label>{t('onboarding.step1.city')}</Label>
+                    <Label>{t('onboarding.step1.city')} *</Label>
                     <Input
                       value={property.city}
                       onChange={(e) => setProperty(p => ({ ...p, city: e.target.value }))}
@@ -230,7 +247,7 @@ export default function OnboardingPage() {
                     <Label>{t('onboarding.step1.phone')}</Label>
                     <Input
                       type="tel"
-                      placeholder="+212..."
+                      placeholder={t('common.phonePlaceholder')}
                       value={property.phone}
                       onChange={(e) => setProperty(p => ({ ...p, phone: e.target.value }))}
                     />
@@ -250,8 +267,8 @@ export default function OnboardingPage() {
                 </Button>
                 <Button
                   className="flex-1 bg-[#0F6E56] hover:bg-[#0c5a46]"
-                  disabled={!property.name.trim()}
-                  onClick={() => setStep(2)}
+                  disabled={!property.name.trim() || !property.city.trim()}
+                  onClick={goToRooms}
                 >
                   {t('common.next')} <ChevronRight className="w-4 h-4 ml-1" />
                 </Button>
@@ -268,7 +285,9 @@ export default function OnboardingPage() {
                 <div className="space-y-0.5">
                   <h2 className="text-xl font-medium">{t('onboarding.step2.title')}</h2>
                   <p className="text-sm text-muted-foreground">
-                    {rooms.length} {rooms.length > 1 ? (lang === 'en' ? 'rooms' : 'chambres') : (lang === 'en' ? 'room' : 'chambre')} · {totalBeds} {lang === 'en' ? 'beds total' : 'lits au total'}
+                    {(rooms.length > 1 ? t('onboarding.step2.roomMany') : t('onboarding.step2.roomOne')).replace('{n}', String(rooms.length))}
+                    {' · '}
+                    {t('onboarding.step2.bedsTotal').replace('{n}', String(totalBeds))}
                   </p>
                 </div>
                 <Button size="sm" variant="outline" onClick={addRoom}>
@@ -340,12 +359,15 @@ export default function OnboardingPage() {
                       </div>
 
                       <div className="col-span-2 space-y-1">
-                        <Label className="text-xs text-muted-foreground">{t('onboarding.step2.price')}</Label>
+                        <Label className="text-xs text-muted-foreground">{t('onboarding.step2.priceLabel')} ({symbol}) *</Label>
                         <Input
                           type="number"
-                          className="h-8 text-sm"
+                          inputMode="decimal"
+                          min={0}
+                          className={cn('h-8 text-sm', room.price !== '' && !priceOk(room.price) && 'border-red-400')}
                           value={room.price}
-                          onChange={(e) => updateRoom(room.id, 'price', parseFloat(e.target.value) || 0)}
+                          placeholder={symbol}
+                          onChange={(e) => updateRoom(room.id, 'price', e.target.value)}
                         />
                       </div>
                     </div>
@@ -366,13 +388,17 @@ export default function OnboardingPage() {
                 ))}
               </div>
 
+              {!pricesOk && (
+                <p className="text-xs text-muted-foreground">{t('onboarding.step2.priceRequired')}</p>
+              )}
+
               <div className="flex gap-3 pt-1">
                 <Button variant="outline" onClick={() => setStep(1)}>
                   <ChevronLeft className="w-4 h-4 mr-1" /> {t('common.back')}
                 </Button>
                 <Button
                   className="flex-1 bg-[#0F6E56] hover:bg-[#0c5a46]"
-                  disabled={rooms.length === 0}
+                  disabled={rooms.length === 0 || !pricesOk}
                   onClick={() => setStep(3)}
                 >
                   {t('common.next')} <ChevronRight className="w-4 h-4 ml-1" />
@@ -401,6 +427,14 @@ export default function OnboardingPage() {
                   <span className="font-medium">{property.city}</span>
                 </div>
                 <div className="flex justify-between">
+                  <span className="text-muted-foreground">{t('locale.currency')}</span>
+                  <span className="font-medium">{locale.currency}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">{t('locale.timezone')}</span>
+                  <span className="font-medium truncate">{locale.timezone.replace(/_/g, ' ')}</span>
+                </div>
+                <div className="flex justify-between">
                   <span className="text-muted-foreground">{t('onboarding.step3.rooms')}</span>
                   <span className="font-medium">{rooms.length}</span>
                 </div>
@@ -422,7 +456,7 @@ export default function OnboardingPage() {
                       </div>
                       <span className="font-medium">{r.name}</span>
                     </div>
-                    <span className="text-muted-foreground">{r.beds} {t('onboarding.step3.beds')} · {r.price} MAD</span>
+                    <span className="text-muted-foreground">{r.beds} {t('onboarding.step3.beds')} · {formatMoney(parseFloat(r.price.replace(',', '.')), locale.currency, lang)}</span>
                   </div>
                 ))}
               </div>

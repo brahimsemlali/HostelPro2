@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { LanguageProvider } from "@/app/context/LanguageContext";
-import type { Lang } from "@/lib/i18n";
+import { isLang, type Lang } from "@/lib/i18n";
 import { NavigationLoader } from "@/components/shared/NavigationLoader";
 import { JsonLd } from "@/components/shared/JsonLd";
 import { Analytics } from "@vercel/analytics/next";
@@ -268,7 +268,7 @@ export default async function RootLayout({
 }>) {
   const cookieStore = await cookies();
   const rawLang = cookieStore.get('hp-lang')?.value;
-  const lang: Lang = rawLang === 'en' ? 'en' : 'fr';
+  const lang: Lang = isLang(rawLang) ? rawLang : 'fr';
 
   return (
     <html lang={lang} className={`${dmSans.variable} h-full antialiased`}>

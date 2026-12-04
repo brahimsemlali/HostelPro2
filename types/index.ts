@@ -10,6 +10,10 @@ export type Property = {
   check_in_time: string
   check_out_time: string
   currency: string
+  /** IANA zone (migration 040). */
+  timezone?: string
+  /** ISO 3166-1 alpha-2 (migration 040). */
+  country?: string
   default_language: string
   police_prefecture: string | null
   review_url: string | null
@@ -271,6 +275,12 @@ export type UserSession = {
   subscriptionProvider: string | null
   /** All properties this owner controls — only populated for owners, empty for staff */
   allProperties: { id: string; name: string; city: string }[]
+  /** Active property's ISO country code (migration 040; 'MA' before it). */
+  country: string
+  /** Active property's ISO 4217 currency. Format money with it, never assume MAD. */
+  currency: string
+  /** Active property's IANA time zone. Every "today"/date range uses it. */
+  timezone: string
 }
 
 export type NightAudit = {

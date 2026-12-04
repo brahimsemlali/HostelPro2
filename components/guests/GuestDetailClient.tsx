@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Textarea } from '@/components/ui/textarea'
-import { formatCurrency, formatDateShort } from '@/lib/utils'
-import { BOOKING_SOURCES } from '@/lib/constants'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { sourceLabel } from '@/components/bookings/source-label'
 import { buildWhatsAppLink } from '@/lib/whatsapp/templates'
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -106,6 +106,9 @@ const sourceColors: Record<string, string> = {
 // ── Component ────────────────────────────────────────────────────────────────
 export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalPaid }: Props) {
   const t = useT()
+  const pl = usePropertyLocale()
+  const { money } = pl
+  const shortISO = (iso: string) => pl.formatISO(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' })
   const statusConfig: Record<string, { label: string; dot: string; badge: string }> = Object.fromEntries(
     Object.entries(statusStyles).map(([k, v]) => [k, { label: t(v.labelKey), dot: v.dot, badge: v.badge }])
   )
@@ -131,7 +134,7 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `export-${guest.last_name.toLowerCase()}-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `export-${guest.last_name.toLowerCase()}-${pl.today()}.json`
       a.click()
       URL.revokeObjectURL(url)
     } catch {
@@ -268,7 +271,7 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
               {staysCount} {t('guests.stays')}
             </Badge>
             <Badge variant="outline" className="text-xs font-normal text-[#0F6E56] border-[#0F6E56]/30">
-              {formatCurrency(totalPaid)} {t('guest.spent')}
+              {money(totalPaid)} {t('guest.spent')}
             </Badge>
             {isLoyal && !isFlagged && (
               <Badge className="text-xs bg-amber-100 text-amber-700 border-amber-200 hover:bg-amber-100 gap-1">
@@ -366,7 +369,7 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
           {[
-            [t('checkin.step2.dob'), guest.date_of_birth ? formatDateShort(guest.date_of_birth) : '—'],
+            [t('checkin.step2.dob'), guest.date_of_birth ? shortISO(guest.date_of_birth) : '—'],
             [t('checkin.step2.gender'), guest.gender === 'M' ? t('checkin.gender.male') : guest.gender === 'F' ? t('checkin.gender.female') : '—'],
             [t('checkin.step2.residence'), guest.country_of_residence ?? '—'],
             [t('checkin.step2.profession'), guest.profession ?? '—'],
@@ -420,9 +423,9 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
                           <div className="flex items-start justify-between gap-3 flex-wrap">
                             <div className="min-w-0">
                               <p className="font-medium text-sm">
-                                {formatDateShort(b.check_in_date)}
+                                {shortISO(b.check_in_date)}
                                 <span className="text-muted-foreground font-normal mx-1.5">→</span>
-                                {formatDateShort(b.check_out_date)}
+                                {shortISO(b.check_out_date)}
                                 <span className="text-muted-foreground font-normal text-xs ml-2">
                                   {b.nights ?? 0} {(b.nights ?? 0) > 1 ? t('common.nights') : t('common.night')}
                                 </span>
@@ -438,7 +441,7 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
                                 {status.label}
                               </span>
                               <span className={cn('text-xs px-2 py-0.5 rounded-full', sourceColors[b.source] ?? 'bg-gray-100 text-gray-600')}>
-                                {BOOKING_SOURCES[b.source] ?? b.source}
+                                {sourceLabel(b.source, t)}
                               </span>
                             </div>
                           </div>
@@ -447,12 +450,12 @@ export function GuestDetailClient({ guest, bookings, amountPaidByBooking, totalP
                           <div className="mt-3 pt-3 border-t flex items-center justify-between">
                             <div className="text-sm">
                               <span className="text-muted-foreground text-xs">{t('guest.paid')} </span>
-                              <span className="font-medium text-[#0F6E56]">{formatCurrency(paid)}</span>
-                              <span className="text-muted-foreground text-xs"> / {formatCurrency(b.total_price)}</span>
+                              <span className="font-medium text-[#0F6E56]">{money(paid)}</span>
+                              <span className="text-muted-foreground text-xs"> / {money(b.total_price)}</span>
                             </div>
                             {balance > 0.01 && (
                               <span className="text-xs text-destructive font-medium">
-                                {t('payments.balance')}: {formatCurrency(balance)}
+                                {t('payments.balance')}: {money(balance)}
                               </span>
                             )}
                             {balance <= 0.01 && paid > 0 && (

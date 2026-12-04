@@ -19,12 +19,19 @@ import type { PricingRule } from '@/types'
 import { Plus, Loader2, Trash2, TrendingUp, Zap, Calendar, Clock } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
-const DAY_NAMES = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
+// Short weekday names (0 = Sunday) in the UI language. 1 Jan 2023 was a Sunday.
+function dayNames(locale: string): string[] {
+  const f = new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' })
+  return Array.from({ length: 7 }, (_, i) => f.format(new Date(Date.UTC(2023, 0, 1 + i))))
+}
 
 export function PricingClient({ propertyId, rules: initialRules }: { propertyId: string; rules: PricingRule[] }) {
   const router = useRouter()
   const t = useT()
+  const { money, currencySymbol, locale } = usePropertyLocale()
+  const DAY_NAMES = dayNames(locale)
   const [rules, setRules] = useState<PricingRule[]>(initialRules)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -101,7 +108,7 @@ export function PricingClient({ propertyId, rules: initialRules }: { propertyId:
   function ruleDescription(rule: PricingRule): string {
     const adj = rule.adjustment_type === 'percentage'
       ? `+${rule.adjustment_value}%`
-      : `+${rule.adjustment_value} MAD`
+      : `+${money(rule.adjustment_value)}`
 
     if (rule.condition_type === 'occupancy_above')
       return `${t('pricing.ifOccupancy')} ${rule.threshold}% → ${adj}`
@@ -176,7 +183,7 @@ export function PricingClient({ propertyId, rules: initialRules }: { propertyId:
                         ? 'bg-[#0F6E56]/10 text-[#0F6E56] hover:bg-[#0F6E56]/10'
                         : 'bg-red-100 text-red-700 hover:bg-red-100'
                     )}>
-                      {rule.adjustment_type === 'percentage' ? `+${rule.adjustment_value}%` : `+${rule.adjustment_value} MAD`}
+                      {rule.adjustment_type === 'percentage' ? `+${rule.adjustment_value}%` : `+${money(rule.adjustment_value)}`}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">{ruleDescription(rule)}</p>
@@ -270,7 +277,7 @@ export function PricingClient({ propertyId, rules: initialRules }: { propertyId:
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="percentage">{t('pricing.percentage')}</SelectItem>
-                    <SelectItem value="fixed">{t('pricing.fixedAmount')}</SelectItem>
+                    <SelectItem value="fixed">{t('pricing.fixedAmountLabel')} ({currencySymbol})</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

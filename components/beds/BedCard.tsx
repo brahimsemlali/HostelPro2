@@ -3,6 +3,8 @@
 import { cn } from '@/lib/utils'
 import type { Bed, Room, Booking, Guest } from '@/types'
 import { Wrench, Wind, Ban, Bed as BedIcon } from 'lucide-react'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface BedWithDetails extends Bed {
   room?: Room
@@ -16,7 +18,7 @@ const statusConfig = {
     accentColor: '#e5e7eb',
     icon: BedIcon,
     iconColor: 'text-[oklch(0.70_0_0)]',
-    label: 'Disponible',
+    label: 'beds.available',
     labelColor: 'text-[oklch(0.60_0_0)]',
   },
   occupied: {
@@ -25,7 +27,7 @@ const statusConfig = {
     accentColor: '#0F6E56',
     icon: BedIcon,
     iconColor: 'text-[#0F6E56]',
-    label: 'Occupé',
+    label: 'beds.occupied',
     labelColor: 'text-[#0F6E56]',
   },
   dirty: {
@@ -34,7 +36,7 @@ const statusConfig = {
     accentColor: '#f59e0b',
     icon: Wind,
     iconColor: 'text-amber-500',
-    label: 'À nettoyer',
+    label: 'beds.dirty',
     labelColor: 'text-amber-700',
   },
   maintenance: {
@@ -43,7 +45,7 @@ const statusConfig = {
     accentColor: '#ef4444',
     icon: Wrench,
     iconColor: 'text-red-500',
-    label: 'Maintenance',
+    label: 'beds.maintenance',
     labelColor: 'text-red-600',
   },
   blocked: {
@@ -52,7 +54,7 @@ const statusConfig = {
     accentColor: '#9ca3af',
     icon: Ban,
     iconColor: 'text-[oklch(0.62_0_0)]',
-    label: 'Bloqué',
+    label: 'beds.blocked',
     labelColor: 'text-[oklch(0.55_0_0)]',
   },
 }
@@ -65,7 +67,10 @@ interface BedCardProps {
 }
 
 export function BedCard({ bed, onClick, swapMode, isSwapSource }: BedCardProps) {
+  const t = useT()
+  const pl = usePropertyLocale()
   const config = statusConfig[bed.status as keyof typeof statusConfig] ?? statusConfig.available
+  const statusText = t(config.label)
   const guest = bed.booking?.guest
   const checkOut = bed.booking?.check_out_date
   const StatusIcon = config.icon
@@ -89,7 +94,7 @@ export function BedCard({ bed, onClick, swapMode, isSwapSource }: BedCardProps) 
         minHeight: '88px',
         boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
       }}
-      aria-label={`Lit ${bed.name}${guest ? `, occupé par ${guest.first_name}` : `, ${config.label}`}`}
+      aria-label={`${t('beds.bed')} ${bed.name}, ${guest ? `${t('beds.occupied')} — ${guest.first_name}` : statusText}`}
     >
       {/* Status accent top bar */}
       <div
@@ -116,23 +121,20 @@ export function BedCard({ bed, onClick, swapMode, isSwapSource }: BedCardProps) 
             {checkOut && (
               <p className="text-[11px] text-[oklch(0.56_0_0)] mt-0.5 leading-none tabular-nums">
                 ↩{' '}
-                {new Date(checkOut).toLocaleDateString('fr-FR', {
-                  day: '2-digit',
-                  month: '2-digit',
-                })}
+                {pl.formatISO(checkOut.slice(0, 10), { day: '2-digit', month: '2-digit' })}
               </p>
             )}
           </div>
         ) : (
           <p className={cn('text-[11px] font-medium leading-none', config.labelColor)}>
-            {config.label}
+            {statusText}
           </p>
         )}
 
         {/* Bunk position pill */}
         {bed.bunk_position && (
           <span className="inline-flex items-center mt-2 px-1.5 py-0.5 rounded-md bg-black/[0.05] text-[10px] font-medium text-[oklch(0.48_0_0)] leading-none">
-            {bed.bunk_position === 'top' ? '▲ Haut' : '▼ Bas'}
+            {bed.bunk_position === 'top' ? `▲ ${t('beds.bunkTop')}` : `▼ ${t('beds.bunkBottom')}`}
           </span>
         )}
       </div>

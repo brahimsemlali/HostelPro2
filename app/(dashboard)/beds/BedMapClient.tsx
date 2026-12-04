@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { todayISO, isBedConflictError, isRoomTypeFullError } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { useAppStore } from '@/stores/app.store'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useDebouncedCallback } from '@/hooks/useDebouncedCallback'
@@ -51,6 +52,7 @@ interface Props {
 
 export function BedMapClient({ rooms, beds: initialBeds, activeBookings: initialBookings, propertyId }: Props) {
   const t = useT()
+  const { timezone: tz } = usePropertyLocale()
   const canCheckIn = useCanDo('check_in_guests')
   const setRealtimeConnected = useAppStore((s) => s.setRealtimeConnected)
 
@@ -137,7 +139,7 @@ export function BedMapClient({ rooms, beds: initialBeds, activeBookings: initial
   }, [propertyId])
 
   const refreshBookings = useCallback(async () => {
-    const today = todayISO()
+    const today = todayISO(tz)
     const supabase = createClient()
     const { data } = await supabase
       .from('bookings')
@@ -146,7 +148,7 @@ export function BedMapClient({ rooms, beds: initialBeds, activeBookings: initial
       .eq('status', 'checked_in')
       .gte('check_out_date', today)
     if (data) setActiveBookings(data as unknown as (Booking & { guest?: Guest })[])
-  }, [propertyId])
+  }, [propertyId, tz])
 
   // ── Bed swap ──
   async function handleSwapConfirm() {
@@ -171,7 +173,7 @@ export function BedMapClient({ rooms, beds: initialBeds, activeBookings: initial
           : isBedConflictError(error)
           ? t('checkin.bedConflict')
           : missingRpc
-            ? 'Échange de lits indisponible : mise à jour de la base de données requise (migration 023).'
+            ? t('beds.swapUnavailable')
             : t('beds.swapError'),
       )
     } else {

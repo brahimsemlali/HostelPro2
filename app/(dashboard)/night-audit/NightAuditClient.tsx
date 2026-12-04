@@ -8,10 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { formatCurrency } from '@/lib/utils'
 import { generateBatchFiches } from '@/lib/pdf/fiche-police'
 import type { Booking, Guest, Property } from '@/types'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 type AuditProperty = Pick<Property, 'id' | 'name' | 'city' | 'police_prefecture'>
 import { cn } from '@/lib/utils'
@@ -49,6 +49,8 @@ export function NightAuditClient({
 }: Props) {
   const router = useRouter()
   const t = useT()
+  const loc = usePropertyLocale()
+  const todayLabel = loc.formatISO(today, { day: 'numeric', month: 'long', year: 'numeric' })
   const [step, setStep] = useState<Step>(1)
   const [actualCash, setActualCash] = useState('')
   const [notes, setNotes] = useState('')
@@ -110,15 +112,15 @@ export function NightAuditClient({
       .map((b) => ({ guest: b.guest as Guest, booking: b }))
 
     if (pairs.length === 0) {
-      toast.error('Aucun client étranger aujourd\'hui')
+      toast.error(t('nightAudit.noGuestsToRegister'))
       return
     }
 
     try {
-      await generateBatchFiches(pairs, property)
-      toast.success(`${pairs.length} fiche(s) générée(s)`)
+      await generateBatchFiches(pairs, { ...property, timezone: loc.timezone })
+      toast.success(t('nightAudit.fichesGenerated').replace('{n}', String(pairs.length)))
     } catch {
-      toast.error('Erreur lors de la génération')
+      toast.error(t('checkin.pdfError'))
     }
   }
 
@@ -132,8 +134,8 @@ export function NightAuditClient({
           <h2 className="text-xl font-medium text-[#0A1F1C]">{t('nightAudit.done')}</h2>
           <p className="text-sm text-[#94A3B8]">
             {alreadyCompleted && !done
-              ? `L'audit de nuit du ${today} a déjà été complété.`
-              : `${t('nightAudit.doneSubtitle')} ${t('nightAudit.title')} du ${today} ${t('common.success').toLowerCase()}.`}
+              ? t('nightAudit.alreadyCompletedFor').replace('{date}', todayLabel)
+              : `${t('nightAudit.completedFor').replace('{date}', todayLabel)} ${t('nightAudit.doneSubtitle')}`}
           </p>
           <Button className="mt-2 bg-[#0F6E56] hover:bg-[#0c5a46] rounded-[10px]" onClick={() => router.push('/dashboard')}>
             {t('nightAudit.returnDashboard')}
@@ -182,7 +184,7 @@ export function NightAuditClient({
                 { label: t('nightAudit.checkins'),  value: String(stats.checkInsToday) },
                 { label: t('nightAudit.checkouts'), value: String(stats.checkOutsToday) },
                 { label: t('nightAudit.occupancy'), value: `${stats.occupiedBeds}/${stats.totalBeds}` },
-                { label: t('nightAudit.revenue'),   value: formatCurrency(stats.totalRevenue) },
+                { label: t('nightAudit.revenue'),   value: loc.money(stats.totalRevenue) },
               ].map(({ label, value }) => (
                 <div key={label} className="bg-[#F8FAFC] border border-[#E8ECF0] rounded-[12px] p-4">
                   <p className="text-xs text-[#94A3B8]">{label}</p>
@@ -203,7 +205,7 @@ export function NightAuditClient({
           <div className="space-y-4">
             <div className="bg-[#F8FAFC] border border-[#E8ECF0] rounded-[12px] p-4 space-y-1">
               <p className="text-sm text-[#475569]">{t('nightAudit.expected')}</p>
-              <p className="text-3xl font-semibold text-[#0A1F1C]">{formatCurrency(stats.cashToday)}</p>
+              <p className="text-3xl font-semibold text-[#0A1F1C]">{loc.money(stats.cashToday)}</p>
             </div>
             <div className="space-y-1.5">
               <Label className="text-[13px] font-medium text-[#475569]">{t('nightAudit.actual')}</Label>
@@ -224,8 +226,8 @@ export function NightAuditClient({
               )}>
                 <p className="font-medium">
                   {cashDiff === 0 ? '✓ OK'
-                  : cashDiff > 0 ? `+${formatCurrency(cashDiff)}`
-                  : `-${formatCurrency(Math.abs(cashDiff))}`}
+                  : cashDiff > 0 ? `+${loc.money(cashDiff)}`
+                  : `-${loc.money(Math.abs(cashDiff))}`}
                 </p>
               </div>
             )}

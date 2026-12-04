@@ -196,7 +196,7 @@ export function computeInvoice(input: {
   const tax = touristTaxAmount(input.legal, input.nights, input.adults, input.accommodationTtc)
 
   // Show "N nuits × prix" only when the per-night price is exact to the centime;
-  // otherwise one line (e.g. 100 MAD over 3 nights would print 33,33 × 3 ≠ 100).
+  // otherwise one line (e.g. 100 over 3 nights would print 33,33 × 3 ≠ 100).
   const accTtc = round2(input.accommodationTtc - tax)
   const nights = Math.max(1, input.nights)
   const perNightExact = round2(round2(accTtc / nights) * nights) === accTtc
@@ -285,13 +285,26 @@ export function numberToFrenchWords(n: number): string {
   return parts.join(' ')
 }
 
-/** "mille deux cent quatre-vingts dirhams et cinquante centimes" */
-export function amountInFrenchWords(amount: number): string {
+// French unit names for the "arrêtée à la somme de" line; other currencies
+// print their ISO code after the amount in words.
+const FRENCH_CURRENCY_UNITS: Record<string, [string, string]> = {
+  MAD: ['dirham', 'dirhams'],
+  EUR: ['euro', 'euros'],
+  XOF: ['franc CFA', 'francs CFA'],
+  XAF: ['franc CFA', 'francs CFA'],
+  CHF: ['franc suisse', 'francs suisses'],
+}
+
+/** "mille deux cent quatre-vingts dirhams et cinquante centimes" (MAD by default). */
+export function amountInFrenchWords(amount: number, currency: string = 'MAD'): string {
   const abs = Math.abs(round2(amount))
-  const dh = Math.floor(abs)
-  const cts = Math.round((abs - dh) * 100)
-  const dhWords = `${numberToFrenchWords(dh)} dirham${dh > 1 ? 's' : ''}`
-  return cts > 0 ? `${dhWords} et ${numberToFrenchWords(cts)} centime${cts > 1 ? 's' : ''}` : dhWords
+  const units = Math.floor(abs)
+  const cts = Math.round((abs - units) * 100)
+  const names = FRENCH_CURRENCY_UNITS[currency]
+  const unitWords = names
+    ? `${numberToFrenchWords(units)} ${units > 1 ? names[1] : names[0]}`
+    : `${numberToFrenchWords(units)} ${currency}`
+  return cts > 0 ? `${unitWords} et ${numberToFrenchWords(cts)} centime${cts > 1 ? 's' : ''}` : unitWords
 }
 
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
@@ -331,17 +344,34 @@ export function byIssueOrder(a: Pick<Invoice, 'issue_date' | 'created_at' | 'num
   return a.issue_date.localeCompare(b.issue_date) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.number.localeCompare(b.number)
 }
 
-/** Map RPC error messages (RAISE EXCEPTION codes in migration 034) to French. */
-export function invoiceErrorMessage(err: { message?: string; code?: string } | null | undefined): string {
+/** Map RPC error messages (RAISE EXCEPTION codes in migration 034) to an i18n key. */
+export function invoiceErrorKey(err: { message?: string; code?: string } | null | undefined): string {
   const msg = err?.message ?? ''
   if (err?.code === '42P01' || err?.code === 'PGRST202' || err?.code === 'PGRST205' || /does not exist|schema cache/.test(msg))
-    return 'La facturation n\'est pas encore activée (migration 034 à appliquer).'
-  if (msg.includes('legal_info_missing')) return 'Complétez vos informations légales (raison sociale, ICE, IF) dans Paramètres → Facturation.'
-  if (msg.includes('invoice_exists')) return 'Une facture existe déjà pour cette réservation.'
-  if (msg.includes('total_mismatch')) return 'Le montant a changé entre-temps. Rechargez la page puis réessayez.'
-  if (msg.includes('forbidden')) return 'Vous n\'avez pas les droits pour cette action.'
-  if (msg.includes('already_cancelled')) return 'Cette facture est déjà annulée.'
-  if (msg.includes('reason_required')) return 'Indiquez le motif de l\'avoir.'
-  if (msg.includes('invalid_ice')) return 'ICE client invalide (15 chiffres).'
-  return 'Erreur lors de l\'émission. Réessayez.'
+    return 'invoices.err.unavailable'
+  if (msg.includes('legal_info_missing')) return 'invoices.err.legalMissing'
+  if (msg.includes('invoice_exists')) return 'invoices.err.exists'
+  if (msg.includes('total_mismatch')) return 'invoices.err.totalMismatch'
+  if (msg.includes('forbidden')) return 'invoices.err.forbidden'
+  if (msg.includes('already_cancelled')) return 'invoices.err.alreadyCancelled'
+  if (msg.includes('reason_required')) return 'invoices.err.reasonRequired'
+  if (msg.includes('invalid_ice')) return 'invoices.err.invalidIce'
+  return 'invoices.err.generic'
+}
+
+const INVOICE_ERRORS_FR: Record<string, string> = {
+  'invoices.err.unavailable': 'La facturation n\'est pas encore activée (migration 034 à appliquer).',
+  'invoices.err.legalMissing': 'Complétez vos informations légales (raison sociale, ICE, IF) dans Paramètres → Facturation.',
+  'invoices.err.exists': 'Une facture existe déjà pour cette réservation.',
+  'invoices.err.totalMismatch': 'Le montant a changé entre-temps. Rechargez la page puis réessayez.',
+  'invoices.err.forbidden': 'Vous n\'avez pas les droits pour cette action.',
+  'invoices.err.alreadyCancelled': 'Cette facture est déjà annulée.',
+  'invoices.err.reasonRequired': 'Indiquez le motif de l\'avoir.',
+  'invoices.err.invalidIce': 'ICE client invalide (15 chiffres).',
+  'invoices.err.generic': 'Erreur lors de l\'émission. Réessayez.',
+}
+
+/** French message for an RPC error (UI code should prefer t(invoiceErrorKey(err))). */
+export function invoiceErrorMessage(err: { message?: string; code?: string } | null | undefined): string {
+  return INVOICE_ERRORS_FR[invoiceErrorKey(err)]
 }

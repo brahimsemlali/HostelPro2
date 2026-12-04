@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import type { Room, Bed, RoomType } from '@/types'
 import { Loader2 } from 'lucide-react'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface Props {
   roomTypes: RoomType[]
@@ -38,6 +39,7 @@ const toDraft = (rt: RoomType): Draft => ({
 export function RoomTypesCard({ roomTypes, rooms, beds }: Props) {
   const router = useRouter()
   const t = useT()
+  const { money, currencySymbol } = usePropertyLocale()
   const [drafts, setDrafts] = useState<Record<string, Draft>>(
     () => Object.fromEntries(roomTypes.map((rt) => [rt.id, toDraft(rt)])),
   )
@@ -170,7 +172,7 @@ export function RoomTypesCard({ roomTypes, rooms, beds }: Props) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor={`rt-rate-${rt.id}`}>{t('roomTypes.rate')}</Label>
+                  <Label htmlFor={`rt-rate-${rt.id}`}>{t('roomTypes.rateLabel')} ({currencySymbol})</Label>
                   <Input
                     id={`rt-rate-${rt.id}`}
                     type="number"
@@ -182,7 +184,7 @@ export function RoomTypesCard({ roomTypes, rooms, beds }: Props) {
                   />
                   <p className="text-xs text-muted-foreground">
                     {rt.sell_unit === 'bed' ? t('roomTypes.rateHintBed') : t('roomTypes.rateHintRoom')}
-                    {bedPrice != null && d.default_rate === '' ? ` · ${t('roomTypes.ratePlaceholder')} : ${bedPrice} MAD` : ''}
+                    {bedPrice != null && d.default_rate === '' ? ` · ${t('roomTypes.ratePlaceholder')} : ${money(bedPrice)}` : ''}
                   </p>
                 </div>
                 <div className="space-y-1.5">

@@ -1,9 +1,33 @@
 import { createServerClient } from '@supabase/ssr'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { cookies } from 'next/headers'
+import { redirect } from 'next/navigation'
 import { cache } from 'react'
 import type { UserSession } from '@/types'
 import { isSuperAdmin as isSuperAdminUser } from '@/lib/superadmin'
+import { DEFAULT_LOCALE, normalizeLocale, type PropertyLocale } from '@/lib/locale'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+/**
+ * The property's country / currency / time zone (migration 040). Tolerates a
+ * database where 040 is not applied yet: the first query then fails with
+ * 42703 (unknown column) and we fall back to `currency` alone, so sessions
+ * never break because of a missing column.
+ */
+export async function fetchPropertyLocale(
+  client: Pick<SupabaseClient, 'from'>,
+  propertyId: string | null | undefined,
+): Promise<PropertyLocale> {
+  if (!propertyId) return DEFAULT_LOCALE
+  try {
+    const full = await client.from('properties').select('country, currency, timezone').eq('id', propertyId).maybeSingle()
+    if (!full.error) return normalizeLocale(full.data as Partial<PropertyLocale> | null)
+    const partial = await client.from('properties').select('currency').eq('id', propertyId).maybeSingle()
+    return normalizeLocale(partial.data as Partial<PropertyLocale> | null)
+  } catch {
+    return DEFAULT_LOCALE
+  }
+}
 
 // cache() deduplicates calls within a single server render tree.
 // Use ONLY in Server Components — React.cache() is not supported in Route Handlers.
@@ -64,9 +88,9 @@ const decodeCookieIdentity = cache(async (): Promise<CookieIdentity | null> => {
 
   // Supabase SSR stores the session as sb-{projectRef}-auth-token
   // For large JWTs it may be chunked: .0, .1, etc.
-  const projectRef = process.env.NEXT_PUBLIC_SUPABASE_URL!
-    .replace('https://', '')
-    .split('.')[0]
+  // Same rule as @supabase/ssr: first label of the URL's hostname
+  // (https://abc.supabase.co → abc, http://127.0.0.1:55421 → 127).
+  const projectRef = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).hostname.split('.')[0]
 
   const baseName = `sb-${projectRef}-auth-token`
 
@@ -167,9 +191,12 @@ export async function getRouteHandlerSession(): Promise<UserSession | null> {
   const activeProperty = validCookieProperty ?? properties?.[0] ?? null
 
   const propertyId = activeProperty?.id ?? staffMember?.property_id
-  const { data: subData } = propertyId
-    ? await admin.from('subscriptions').select('status, current_period_end, provider').eq('property_id', propertyId).maybeSingle()
-    : { data: null }
+  const [{ data: subData }, locale] = await Promise.all([
+    propertyId
+      ? admin.from('subscriptions').select('status, current_period_end, provider').eq('property_id', propertyId).maybeSingle()
+      : Promise.resolve({ data: null }),
+    fetchPropertyLocale(admin, propertyId),
+  ])
 
   const isSuperAdmin = isSuperAdminUser({ id: userId, email: user.email })
 
@@ -187,6 +214,7 @@ export async function getRouteHandlerSession(): Promise<UserSession | null> {
       subscriptionPeriodEnd: (subData as { status: string; current_period_end: string | null } | null)?.current_period_end ?? null,
       subscriptionProvider: subData?.provider ?? null,
       allProperties: properties,
+      ...locale,
     }
   }
 
@@ -204,6 +232,7 @@ export async function getRouteHandlerSession(): Promise<UserSession | null> {
       subscriptionPeriodEnd: (subData as { status: string; current_period_end: string | null } | null)?.current_period_end ?? null,
       subscriptionProvider: subData?.provider ?? null,
       allProperties: [],
+      ...locale,
     }
   }
 
@@ -283,6 +312,7 @@ export const getUserSession = cache(async (): Promise<UserSession | null> => {
   }
 
   const isSuperAdmin = isSuperAdminUser({ id: userId, email: identity.email })
+  const locale = await fetchPropertyLocale(supabase, subPropertyId)
 
   if (properties && properties.length > 0 && activeProperty) {
     return {
@@ -298,6 +328,7 @@ export const getUserSession = cache(async (): Promise<UserSession | null> => {
       subscriptionPeriodEnd: (sub as { status: string; current_period_end: string | null } | null)?.current_period_end ?? null,
       subscriptionProvider: sub?.provider ?? null,
       allProperties: properties,
+      ...locale,
     }
   }
 
@@ -315,8 +346,18 @@ export const getUserSession = cache(async (): Promise<UserSession | null> => {
       subscriptionPeriodEnd: (sub as { status: string; current_period_end: string | null } | null)?.current_period_end ?? null,
       subscriptionProvider: sub?.provider ?? null,
       allProperties: [],
+      ...locale,
     }
   }
 
   return null
 })
+
+/**
+ * Where a dashboard page sends a request with no session. Signed in without a
+ * property (sign-up left before onboarding finished) → /onboarding; /login
+ * would bounce straight back to /dashboard (proxy.ts) in an endless loop.
+ */
+export async function redirectWithoutSession(): Promise<never> {
+  redirect((await getUserId()) ? '/onboarding' : '/login')
+}

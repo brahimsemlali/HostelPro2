@@ -12,6 +12,7 @@ import { CheckCircle2, Loader2, Calendar, MapPin } from 'lucide-react'
 import { AppLogo } from '@/components/shared/AppLogo'
 import { NATIONALITIES, COUNTRIES } from '@/lib/constants'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 type BookingInfo = {
   id: string
@@ -20,6 +21,7 @@ type BookingInfo = {
   check_in_date: string
   check_out_date: string
   property: { name: string; wifi_password: string | null; check_in_time: string; check_out_time: string } | null
+  locale?: { currency: string; timezone: string; country: string }
   bed: { name: string; room: { name: string } | null } | null
 }
 
@@ -51,6 +53,8 @@ export default function PreArrivalPage({
   const [booking, setBooking] = useState<BookingInfo | null>(null)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState<FormState>(emptyForm)
+  // No session on this public page: use the property's own currency / zone.
+  const { formatISO } = usePropertyLocale(booking?.locale)
 
   useEffect(() => {
     async function load() {
@@ -206,7 +210,7 @@ export default function PreArrivalPage({
           <p className="text-sm text-muted-foreground">{t('precheckin.title')}</p>
           {booking && (
             <p className="text-xs text-muted-foreground">
-              {t('precheckin.arrival.label')} : {new Date(`${booking.check_in_date}T00:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {t('precheckin.arrival.label')} : {formatISO(booking.check_in_date, { weekday: 'long', day: 'numeric', month: 'long' })}
               {bed ? ` · ${t('precheckin.bed')} ${bed.name}` : ''}
             </p>
           )}
@@ -285,7 +289,7 @@ export default function PreArrivalPage({
                 </div>
                 <div className="space-y-1.5">
                   <Label>{t('precheckin.phone')}</Label>
-                  <Input type="tel" value={form.phone} onChange={(e) => field('phone', e.target.value)} placeholder="+212…" />
+                  <Input type="tel" value={form.phone} onChange={(e) => field('phone', e.target.value)} placeholder={t('common.phonePlaceholder')} />
                 </div>
               </div>
 

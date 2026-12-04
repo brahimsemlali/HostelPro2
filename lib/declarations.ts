@@ -127,7 +127,7 @@ export function touristTaxDue(nights: number, ratePerNight: number): number {
   return round2(nights * Math.max(0, ratePerNight))
 }
 
-export function statsToCsv(stats: StayStats, ratePerNight: number | null): string {
+export function statsToCsv(stats: StayStats, ratePerNight: number | null, currency: string = 'MAD'): string {
   const rows: (string | number)[][] = [
     ['Nationalité', 'Arrivées', 'Nuitées'],
     ...stats.byNationality.map((s) => [s.nationality, s.arrivals, s.nights]),
@@ -137,7 +137,7 @@ export function statsToCsv(stats: StayStats, ratePerNight: number | null): strin
     ['Non-résidents', stats.nonResidents.arrivals, stats.nonResidents.nights],
   ]
   if (ratePerNight != null) {
-    rows.push([], ['Taxe de séjour (MAD / nuitée)', csvNumber(ratePerNight)], ['Montant dû', csvNumber(touristTaxDue(stats.nights, ratePerNight))])
+    rows.push([], [`Taxe de séjour (${currency} / nuitée)`, csvNumber(ratePerNight)], ['Montant dû', csvNumber(touristTaxDue(stats.nights, ratePerNight))])
   }
   if (stats.provisional) rows.push([], [`Provisoire : nuitées comptées jusqu'au ${stats.countedUntil}`])
   return toCsv(rows)

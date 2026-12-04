@@ -4,8 +4,13 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies, headers } from 'next/headers'
 import { rateLimit } from '@/lib/rate-limit'
 import { isSuperAdmin } from '@/lib/superadmin'
+import { createT, isLang } from '@/lib/i18n'
 
-const RATE_LIMITED_MSG = 'Trop de tentatives. Réessayez dans quelques minutes.'
+/** Translator for the caller's UI language (hp-lang cookie; French by default). */
+async function callerT(): Promise<(key: string) => string> {
+  const raw = (await cookies()).get('hp-lang')?.value
+  return createT(isLang(raw) ? raw : 'fr')
+}
 
 // Same header precedence as getClientIp() in lib/rate-limit.ts: prefer the
 // single, proxy-overwritten x-real-ip (a client can prepend to x-forwarded-for);
@@ -39,16 +44,17 @@ async function getSupabase() {
 }
 
 export async function loginAction(formData: FormData) {
-  if (await isRateLimited('login', 10, 900)) return { error: RATE_LIMITED_MSG }
+  const t = await callerT()
+  if (await isRateLimited('login', 10, 900)) return { error: t('auth.err.rateLimited') }
 
   const email = formData.get('email') as string
   const password = formData.get('password') as string
 
   if (!email || typeof email !== 'string' || !email.includes('@')) {
-    return { error: 'Email invalide' }
+    return { error: t('auth.err.invalidEmail') }
   }
   if (!password || typeof password !== 'string' || password.length < 1) {
-    return { error: 'Mot de passe requis' }
+    return { error: t('auth.err.passwordRequired') }
   }
 
   const supabase = await getSupabase()
@@ -67,16 +73,17 @@ export async function loginAction(formData: FormData) {
 }
 
 export async function registerAction(formData: FormData) {
-  if (await isRateLimited('register', 5, 3600)) return { error: RATE_LIMITED_MSG }
+  const t = await callerT()
+  if (await isRateLimited('register', 5, 3600)) return { error: t('auth.err.rateLimited') }
 
   const email = formData.get('email') as string
   const password = formData.get('password') as string
 
   if (!email || typeof email !== 'string' || !email.includes('@')) {
-    return { error: 'Email invalide' }
+    return { error: t('auth.err.invalidEmail') }
   }
   if (!password || typeof password !== 'string' || password.length < 8) {
-    return { error: 'Le mot de passe doit contenir au moins 8 caractères' }
+    return { error: t('auth.err.passwordTooShort') }
   }
 
   const supabase = await getSupabase()
@@ -106,10 +113,11 @@ export async function logoutAction() {
 }
 
 export async function forgotPasswordAction(formData: FormData) {
-  if (await isRateLimited('forgot-password', 5, 3600)) return { error: RATE_LIMITED_MSG }
+  const t = await callerT()
+  if (await isRateLimited('forgot-password', 5, 3600)) return { error: t('auth.err.rateLimited') }
 
   const email = formData.get('email') as string
-  if (!email) return { error: 'Email requis' }
+  if (!email) return { error: t('auth.err.emailRequired') }
 
   const supabase = await getSupabase()
   const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -118,24 +126,25 @@ export async function forgotPasswordAction(formData: FormData) {
 
   // Always return success to avoid user enumeration (don't reveal if email exists)
   if (error && error.message !== 'User not found') {
-    return { error: 'Une erreur est survenue. Réessayez.' }
+    return { error: t('auth.err.generic') }
   }
 
   return { success: true }
 }
 
 export async function resetPasswordAction(formData: FormData) {
-  if (await isRateLimited('reset-password', 10, 3600)) return { error: RATE_LIMITED_MSG }
+  const t = await callerT()
+  if (await isRateLimited('reset-password', 10, 3600)) return { error: t('auth.err.rateLimited') }
 
   const password = formData.get('password') as string
   if (!password || password.length < 8) {
-    return { error: 'Le mot de passe doit contenir au moins 8 caractères' }
+    return { error: t('auth.err.passwordTooShort') }
   }
 
   const supabase = await getSupabase()
   const { error } = await supabase.auth.updateUser({ password })
 
-  if (error) return { error: 'Impossible de mettre à jour le mot de passe. Le lien a peut-être expiré.' }
+  if (error) return { error: t('auth.err.resetFailed') }
 
   return { success: true }
 }

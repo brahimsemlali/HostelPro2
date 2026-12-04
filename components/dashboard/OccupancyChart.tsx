@@ -4,7 +4,7 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid, Cell,
 } from 'recharts'
-import { formatCurrency } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { useT } from '@/app/context/LanguageContext'
 
 interface DayRevenue {
@@ -26,6 +26,7 @@ function CustomTooltip({ active, payload, label }: {
   payload?: TooltipPayload[]
   label?: string
 }) {
+  const { money } = usePropertyLocale()
   if (!active || !payload?.length) return null
   const total = payload[0]?.value ?? 0
   return (
@@ -40,7 +41,7 @@ function CustomTooltip({ active, payload, label }: {
       }}
     >
       <p className="font-semibold text-foreground mb-1">{label}</p>
-      <p className="text-[#0F6E56] font-semibold">{formatCurrency(total)}</p>
+      <p className="text-[#0F6E56] font-semibold">{money(total)}</p>
     </div>
   )
 }

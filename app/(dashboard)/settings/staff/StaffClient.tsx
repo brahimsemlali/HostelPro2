@@ -70,7 +70,7 @@ export function StaffClient({ staff }: Props) {
 
   async function handleCreate() {
     if (!form.name.trim() || !form.email.trim() || !form.password) {
-      toast.error('Nom, email et mot de passe sont requis')
+      toast.error(t('staff.requiredFields'))
       return
     }
     setLoading(true)
@@ -87,7 +87,7 @@ export function StaffClient({ staff }: Props) {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Erreur serveur')
+      if (!res.ok) throw new Error(data.error ?? t('common.error'))
       setCredentials({
         name: form.name.trim(),
         email: form.email.trim().toLowerCase(),
@@ -97,7 +97,7 @@ export function StaffClient({ staff }: Props) {
       setConfirmed(false)
       router.refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur serveur')
+      toast.error(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setLoading(false)
     }
@@ -106,7 +106,7 @@ export function StaffClient({ staff }: Props) {
   async function copyField(text: string, field: 'email' | 'password' | 'all') {
     await navigator.clipboard.writeText(text)
     setCopiedField(field)
-    toast.success('Copié !')
+    toast.success(t('staff.copied'))
     setTimeout(() => setCopiedField(null), 2000)
   }
 
@@ -114,11 +114,11 @@ export function StaffClient({ staff }: Props) {
     if (!credentials) return
     const loginUrl = `${process.env.NEXT_PUBLIC_APP_URL ?? ''}/login`
     const message =
-      `Bonjour ${credentials.name} 👋\n\nVoici vos identifiants pour Sweet Reservation :\n\n` +
-      `📧 Email : ${credentials.email}\n` +
-      `🔑 Mot de passe : ${credentials.password}\n\n` +
-      `🔗 Se connecter : ${loginUrl}\n\n` +
-      `Gardez ces informations en sécurité. Vous pouvez changer votre mot de passe dans les paramètres.`
+      t('staff.waCredentials')
+        .replace('{name}', credentials.name)
+        .replace('{email}', credentials.email)
+        .replace('{password}', credentials.password)
+        .replace('{url}', loginUrl)
     const phone = credentials.phone.replace(/\D/g, '')
     window.open(buildWhatsAppLink(phone || '', message), '_blank')
   }
@@ -244,7 +244,7 @@ export function StaffClient({ staff }: Props) {
         >
           <DialogHeader className="px-6 pt-6 pb-0">
             <DialogTitle className="text-[16px] font-semibold tracking-tight">
-              {credentials ? 'Identifiants créés' : 'Créer un compte employé'}
+              {credentials ? t('staff.credentialsCreated') : t('staff.createAccount')}
             </DialogTitle>
           </DialogHeader>
 
@@ -255,7 +255,7 @@ export function StaffClient({ staff }: Props) {
               <div className="flex items-start gap-2.5 rounded-[12px] px-3.5 py-3 bg-amber-50 border border-amber-200">
                 <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
                 <p className="text-[12px] text-amber-800 leading-relaxed">
-                  <strong>Ce mot de passe ne sera plus affiché.</strong> Copiez-le ou partagez-le maintenant.
+                  <strong>{t('staff.passwordOnce')}</strong> {t('staff.passwordOnceDesc')}
                 </p>
               </div>
 
@@ -279,7 +279,7 @@ export function StaffClient({ staff }: Props) {
 
               {/* Password */}
               <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">Mot de passe</p>
+                <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wider">{t('staff.password')}</p>
                 <div className="flex items-center gap-2">
                   <code className="flex-1 text-[13px] bg-white border border-black/08 rounded-[8px] px-3 py-2 font-mono font-semibold text-[oklch(0.2_0_0)] tracking-wider">
                     {showPassword ? credentials.password : '•'.repeat(credentials.password.length)}
@@ -309,14 +309,14 @@ export function StaffClient({ staff }: Props) {
                   variant="outline"
                   className="h-10 text-[13px] gap-1.5"
                   onClick={() => copyField(
-                    `Email: ${credentials.email}\nMot de passe: ${credentials.password}\nConnexion: ${process.env.NEXT_PUBLIC_APP_URL ?? ''}/login`,
+                    `${t('common.email')}: ${credentials.email}\n${t('staff.password')}: ${credentials.password}\n${t('staff.loginLink')}: ${process.env.NEXT_PUBLIC_APP_URL ?? ''}/login`,
                     'all'
                   )}
                 >
                   {copiedField === 'all'
                     ? <Check className="w-3.5 h-3.5 text-[#0F6E56]" />
                     : <Copy className="w-3.5 h-3.5" />}
-                  Tout copier
+                  {t('staff.copyAll')}
                 </Button>
                 <Button
                   variant="outline"
@@ -337,7 +337,7 @@ export function StaffClient({ staff }: Props) {
                   className="mt-0.5 accent-[#0F6E56]"
                 />
                 <span className="text-[12px] text-muted-foreground group-hover:text-foreground transition-colors">
-                  J&apos;ai sauvegardé ou partagé les identifiants avec <strong className="text-foreground">{credentials.name}</strong>.
+                  {t('staff.savedConfirm')} <strong className="text-foreground">{credentials.name}</strong>
                 </span>
               </label>
 
@@ -347,7 +347,7 @@ export function StaffClient({ staff }: Props) {
                 disabled={!confirmed}
                 onClick={closeDialog}
               >
-                Fermer
+                {t('common.close')}
               </Button>
             </div>
           ) : (
@@ -356,7 +356,7 @@ export function StaffClient({ staff }: Props) {
               <div className="space-y-1.5">
                 <Label className="text-[12px]">{t('staff.fullName')} *</Label>
                 <Input
-                  placeholder="Ex: Sara Benali"
+                  placeholder={t('staff.namePlaceholder')}
                   value={form.name}
                   onChange={(e) => setForm(p => ({ ...p, name: e.target.value }))}
                   className="h-10 text-[13px]"
@@ -375,10 +375,10 @@ export function StaffClient({ staff }: Props) {
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-[12px]">Téléphone (WhatsApp)</Label>
+                <Label className="text-[12px]">{t('staff.phoneWhatsApp')}</Label>
                 <Input
                   type="tel"
-                  placeholder="+212 6XX XXX XXX"
+                  placeholder={t('common.phonePlaceholder')}
                   value={form.phone}
                   onChange={(e) => setForm(p => ({ ...p, phone: e.target.value }))}
                   className="h-10 text-[13px]"
@@ -386,7 +386,7 @@ export function StaffClient({ staff }: Props) {
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-[12px]">Mot de passe *</Label>
+                <Label className="text-[12px]">{t('staff.password')} *</Label>
                 <div className="flex gap-2">
                   <div className="relative flex-1">
                     <Input
@@ -406,7 +406,7 @@ export function StaffClient({ staff }: Props) {
                   <button
                     type="button"
                     onClick={refreshPassword}
-                    title="Générer un nouveau mot de passe"
+                    title={t('staff.generatePassword')}
                     className="h-10 w-10 rounded-[8px] border border-black/10 flex items-center justify-center text-[oklch(0.55_0_0)] hover:bg-[#0F6E56]/5 hover:text-[#0F6E56] transition-colors flex-shrink-0"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
@@ -414,7 +414,7 @@ export function StaffClient({ staff }: Props) {
                 </div>
                 <p className="text-[11px] text-muted-foreground flex items-center gap-1">
                   <KeyRound className="w-3 h-3" />
-                  Généré automatiquement — vous pourrez le partager à l&apos;étape suivante.
+                  {t('staff.passwordGeneratedHint')}
                 </p>
               </div>
 
@@ -453,7 +453,7 @@ export function StaffClient({ staff }: Props) {
                 disabled={loading || !form.name.trim() || !form.email.trim() || !form.password}
               >
                 {loading && <Loader2 className="w-3.5 h-3.5 animate-spin mr-2" />}
-                Créer le compte
+                {t('staff.createAccountCta')}
               </Button>
             </div>
           )}
@@ -518,7 +518,7 @@ function StaffMemberRow({
               </span>
             ) : (
               <span className="flex items-center gap-0.5 text-[10px] text-amber-600">
-                Compte non lié
+                {t('staff.accountNotLinked')}
               </span>
             )}
           </div>

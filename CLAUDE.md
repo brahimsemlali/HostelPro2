@@ -5,8 +5,8 @@
 
 ## WHAT THIS IS
 
-**Sweet Reservation** (formerly HostelPro) — a hostel/auberge management SaaS for the Moroccan market.
-Production-grade, not a prototype. French UI, MAD currency, Moroccan police form (fiche de police) generation.
+**Sweet Reservation** (formerly HostelPro) — a hostel/auberge management SaaS. Morocco is the home market, but it works worldwide.
+Production-grade, not a prototype. UI in French / English / Spanish; each property has its own country, currency and time zone (migration 040). Moroccan police form (fiche de police) generation.
 Stack: Next.js App Router · Supabase (Postgres + RLS + Auth) · **@base-ui/react** · Tailwind CSS v3 · TypeScript strict.
 
 Working directory: `/Users/strapexmaroc/Stayy/hostelpro`
@@ -226,6 +226,8 @@ This redirect is applied in `app/(dashboard)/dashboard/page.tsx` after `getUserS
 | `037_channel_sync_queue.sql` | `channel_connections`, `channel_ari_queue`, `channel_booking_revisions`, `channel_sync_log`. Triggers queue availability/rate slices only for connections `active` or `paused`. Server-only tables. |
 | `038_channel_booking_import.sql` | `apply_channel_revision()` (service role) applies a Channex booking revision; `channel_alerts`; iCal dedupe index scoped to iCal rows. An OTA overbooking is recorded + alerted, never refused (transaction-local bypass set only inside the RPC). |
 | `039_channel_worker.sql` | Worker helpers: `channel_claim_queue()` (2-min lease, SKIP LOCKED), `channel_rate_nights()`, `channel_enqueue_full()`. |
+| `040_property_locale.sql` | **Worldwide.** `properties.timezone` (IANA, validated by trigger) + `country` (ISO-2); `currency` ISO-3 NOT NULL. `property_today()`; invoices, `current_occupancy` and the housekeeping guest scope use the property's own "today". Existing rows stay MA/MAD/Casablanca. |
+| `041_channel_property_today.sql` | Channel queue clamps to each property's "today" (apply after 040 and 037–039). |
 
 ### `subscriptions` table
 Added for LemonSqueezy billing. Key columns:
@@ -501,6 +503,9 @@ lib/activity.ts                       → logActivity() — call after every imp
 lib/constants.ts                      → BILLING_PLANS (with ls_variant_id), BANK_WIRE_DETAILS
 lib/city-data.ts                      → Data for 6 city landing pages
 lib/blog-posts.ts                     → Blog articles metadata + content
+lib/locale.ts                         → Country defaults, currency/time-zone lists, formatMoney / formatMoneyPdf, intlLocale
+app/context/PropertyLocaleContext.tsx  → usePropertyLocale(): the property's currency/zone + formatters (client)
+components/shared/LocalePickers.tsx   → Country / currency / time-zone / language pickers (onboarding + settings)
 types/index.ts                        → All shared types (Staff, StaffRole, UserSession, Subscription, etc.)
 app/globals.css                       → Design system (shadows, animations, colors, nav-loader keyframes)
 stores/app.store.ts                   → Zustand: realtimeConnected (null|bool), dirtyBedsCount, property
@@ -598,8 +603,12 @@ Scaffolded with `@sentry/nextjs` (instrumentation.ts + instrumentation-client.ts
 - No `any` types — use proper TypeScript
 - All Supabase calls wrapped in try/catch
 - Toast (Sonner) for all success/error feedback
-- Currency: `new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD' }).format(amount)` or `formatCurrency()` from `lib/utils`
-- Dates: `format(date, 'dd MMMM yyyy', { locale: fr })` from date-fns
+- **Never assume Morocco.** No literal `'MAD'`, `'fr-MA'`, `'fr-FR'`, `'Africa/Casablanca'` or `+212` in app code (superadmin/platform billing excepted: `PLATFORM_TZ`, plan prices in MAD).
+- Locale per property (`properties.country / currency / timezone`, migration 040): server code reads `session.currency` / `session.timezone` / `session.country` from `getUserSession()`; client code uses `usePropertyLocale()` (`app/context/PropertyLocaleContext.tsx`), which gives `money()`, `today()`, `dayRange()`, `formatDate/Time/ISO()` and `locale`. Code with only a property id: `fetchPropertyLocale()` (lib/supabase/server.ts). Never use the browser's or server's own zone.
+- Money: `money(x)` / `formatCurrency(x, currency, lang)`; in jsPDF `formatMoneyPdf(x, currency, lang)` (ISO code, no symbols/NBSP). Helpers in `lib/locale.ts`.
+- Dates: every `lib/dates` helper takes the zone explicitly (`todayISO(tz)`, `dayRangeUTC(iso, tz)`, `businessDateISO(tz)`…). Calendar dates ('YYYY-MM-DD') are formatted with `formatISODate(iso, opts, locale)` so they never shift a day. SQL: `property_today(property_id)`, never `CURRENT_DATE`.
+- UI text: `t('key')`; `Lang = 'fr' | 'en' | 'es'`. A new key must be added to fr, en AND es in `lib/i18n.ts` (es is typed complete).
+- Queries naming `timezone`/`country` must tolerate 42703 / PGRST204 until 040 is in production.
 - Icons: Lucide React only
 - Do NOT add features beyond what's asked — no speculative code
 - Do NOT use `any` as a shortcut — fix the type properly

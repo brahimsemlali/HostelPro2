@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { addDaysISO, todayISO } from '@/lib/dates'
 import { CalendarClient } from './CalendarClient'
 
@@ -10,7 +10,7 @@ export default async function CalendarPage({
 }) {
   const { from, days } = await searchParams
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()
@@ -23,7 +23,7 @@ export default async function CalendarPage({
   }
 
   // Default: today, show 14 days. Validate `from` is a real ISO date to prevent bad input.
-  const todayStr = todayISO()
+  const todayStr = todayISO(session.timezone)
   const isValidDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(new Date(s).getTime())
   const startDate = (from && isValidDate(from)) ? from : todayStr
   

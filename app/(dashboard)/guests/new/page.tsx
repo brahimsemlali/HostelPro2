@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import type { Property } from '@/types'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { CheckInWizard } from '@/components/guests/CheckInWizard'
 import { withoutSecrets } from '@/lib/constants'
 
@@ -11,7 +11,7 @@ export default async function NewGuestPage({
 }) {
   const params = await searchParams
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping') redirect('/beds')
 
   const supabase = await createClient()
