@@ -5,6 +5,8 @@ import { cookies } from 'next/headers'
 import { Activity } from '@/types'
 import { getUserSession } from '@/lib/supabase/server'
 import { isSessionBlocked } from '@/lib/billing'
+import { createT, isLang, type Lang } from '@/lib/i18n'
+import { ACTIVITY_TEMPLATES } from '@/lib/whatsapp/templates'
 
 async function getSupabase() {
   const cookieStore = await cookies()
@@ -27,6 +29,12 @@ async function getSupabase() {
 type GuestPhone = { first_name: string; whatsapp: string | null; phone: string | null }
 type GuestPhoneRow = { guest_id: string | null; guests: GuestPhone | GuestPhone[] | null }
 
+/** UI language of the caller (hp-lang cookie), for messages and errors. */
+async function callerLang(): Promise<Lang> {
+  const raw = (await cookies()).get('hp-lang')?.value
+  return isLang(raw) ? raw : 'fr'
+}
+
 const canManageActivities = (role: string) => role === 'owner' || role === 'manager' || role === 'receptionist'
 
 export async function createActivityAction(formData: FormData) {
@@ -37,23 +45,25 @@ export async function createActivityAction(formData: FormData) {
   const type = formData.get('type') as 'free' | 'paid'
   const price = formData.get('price') ? parseFloat(formData.get('price') as string) : null
   const sendWhatsapp = formData.get('sendWhatsapp') === 'true'
+  const lang = await callerLang()
+  const t = createT(lang)
   if (!title || !activity_date || !start_time) {
-    return { error: 'Missing required fields' }
+    return { error: t('activities.err.missingFields') }
   }
 
   const gate = await getUserSession()
-  if (!gate || isSessionBlocked(gate)) return { error: 'Abonnement inactif' }
+  if (!gate || isSessionBlocked(gate)) return { error: t('activities.err.subscriptionInactive') }
   // Activities + guest broadcasts are front-desk work (receptionist and up).
-  if (!canManageActivities(gate.role)) return { error: 'Accès refusé' }
+  if (!canManageActivities(gate.role)) return { error: t('activities.err.forbidden') }
   // Tenant comes from the session, never from the form.
   const property_id = gate.propertyId
-  if (price !== null && (!Number.isFinite(price) || price < 0)) return { error: 'Prix invalide' }
+  if (price !== null && (!Number.isFinite(price) || price < 0)) return { error: t('activities.err.invalidPrice') }
 
   const supabase = await getSupabase()
   
   // Get current user
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'Unauthorized' }
+  if (!user) return { error: t('activities.err.forbidden') }
 
   // Insert Activity
   const { data: newActivity, error } = await supabase
@@ -105,7 +115,10 @@ export async function createActivityAction(formData: FormData) {
 
       if (uniquePhones.length > 0) {
         phonesToNotify = uniquePhones
-        message = `🎉 Nouvelle activité: *${title}* !\n\n📅 Date: ${new Date(`${activity_date}T00:00:00`).toLocaleDateString('fr-FR')}\n🕒 Heure: ${start_time}\n${type === 'paid' && price ? `💰 Prix: ${price} MAD` : '🆓 Gratuit !'}\n\n${description ? description + '\n\n' : ''}Nous espérons vous y voir ! 👋`
+        message = ACTIVITY_TEMPLATES[lang]({
+          kind: 'new', title, date: activity_date, time: start_time,
+          price: type === 'paid' ? price : null, currency: gate.currency, description,
+        })
       }
     }
   }
@@ -114,9 +127,10 @@ export async function createActivityAction(formData: FormData) {
 }
 
 export async function deleteActivityAction(id: string) {
+  const t = createT(await callerLang())
   const gate = await getUserSession()
-  if (!gate || isSessionBlocked(gate)) return { error: 'Abonnement inactif' }
-  if (!canManageActivities(gate.role)) return { error: 'Accès refusé' }
+  if (!gate || isSessionBlocked(gate)) return { error: t('activities.err.subscriptionInactive') }
+  if (!canManageActivities(gate.role)) return { error: t('activities.err.forbidden') }
   const supabase = await getSupabase()
   const { error } = await supabase.from('activities').delete().eq('id', id).eq('property_id', gate.propertyId)
   if (error) return { error: error.message }
@@ -124,21 +138,24 @@ export async function deleteActivityAction(id: string) {
 }
 
 export async function notifyGuestsAction(activityId: string) {
+  const lang = await callerLang()
+  const t = createT(lang)
   const gate = await getUserSession()
-  if (!gate || isSessionBlocked(gate)) return { error: 'Abonnement inactif' }
-  if (!canManageActivities(gate.role)) return { error: 'Accès refusé' }
+  if (!gate || isSessionBlocked(gate)) return { error: t('activities.err.subscriptionInactive') }
+  if (!canManageActivities(gate.role)) return { error: t('activities.err.forbidden') }
 
   const supabase = await getSupabase()
 
   // 1. Get activity details
   const { data: activity, error: activityError } = await supabase
     .from('activities')
-    .select('id, property_id, title, description, activity_date, start_time, type, price, currency')
+    // activities has no currency column (migration 010): money is in the property's currency.
+    .select('id, property_id, title, description, activity_date, start_time, type, price')
     .eq('id', activityId)
     .eq('property_id', gate.propertyId)
     .single()
 
-  if (activityError || !activity) return { error: 'Activité non trouvée' }
+  if (activityError || !activity) return { error: t('activities.err.notFound') }
 
   // 2. Find active guests during this activity
   const { data: bookings, error: bookingsError } = await supabase
@@ -150,7 +167,7 @@ export async function notifyGuestsAction(activityId: string) {
     .in('status', ['confirmed', 'checked_in'])
 
   if (bookingsError) return { error: bookingsError.message }
-  if (!bookings || bookings.length === 0) return { error: 'Aucun client trouvé pour ces dates.' }
+  if (!bookings || bookings.length === 0) return { error: t('activities.err.noGuests') }
 
   const phones: string[] = []
   ;(bookings as unknown as GuestPhoneRow[]).forEach((b) => {
@@ -161,9 +178,12 @@ export async function notifyGuestsAction(activityId: string) {
   })
 
   const uniquePhones = Array.from(new Set(phones))
-  if (uniquePhones.length === 0) return { error: 'Aucun numéro WhatsApp trouvé.' }
+  if (uniquePhones.length === 0) return { error: t('activities.err.noPhones') }
 
-  const message = `🎉 Rappel Activité: *${activity.title}* !\n\n📅 Date: ${new Date(`${activity.activity_date}T00:00:00`).toLocaleDateString('fr-FR')}\n🕒 Heure: ${activity.start_time}\n${activity.type === 'paid' ? `💰 Prix: ${activity.price} ${activity.currency || 'MAD'}` : '🆓 Gratuit !'}\n\n${activity.description ? activity.description + '\n\n' : ''}Nous espérons vous y voir ! 👋`
+  const message = ACTIVITY_TEMPLATES[lang]({
+    kind: 'reminder', title: activity.title, date: activity.activity_date, time: activity.start_time,
+    price: activity.type === 'paid' ? activity.price : null, currency: gate.currency, description: activity.description,
+  })
 
   // Update activity status
   await supabase.from('activities').update({ whatsapp_message_sent: true }).eq('id', activityId)

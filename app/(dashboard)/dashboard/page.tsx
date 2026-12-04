@@ -1,12 +1,16 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { cookies } from 'next/headers'
+import { createT, isLang, type Lang } from '@/lib/i18n'
+import { intlLocale } from '@/lib/locale'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { addDaysISO, dateOfInstant, dayRangeUTC, formatISODate, todayISO } from '@/lib/dates'
 import { DashboardCommandCenter } from '@/components/dashboard/DashboardClient'
 import type { DashboardInitialData } from '@/components/dashboard/DashboardClient'
+import { ChannelAlertsBanner, type ChannelAlert } from '@/components/dashboard/ChannelAlertsBanner'
 
 export default async function DashboardPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
 
   // Housekeeping staff should not see the dashboard — send them to the bed map
   if (session.role === 'housekeeping') redirect('/beds')
@@ -26,11 +30,16 @@ export default async function DashboardPage() {
     else redirect('/login?error=service_unavailable')
   }
 
-  // Morocco business dates (the server runs in UTC) — see lib/dates
-  const today = todayISO()
+  // Business dates in the property's zone (the server runs in UTC) — see lib/dates
+  const tz = session.timezone
+  const rawLang = (await cookies()).get('hp-lang')?.value
+  const lang: Lang = isLang(rawLang) ? rawLang : 'fr'
+  const locale = intlLocale(lang)
+  const t = createT(lang)
+  const today = todayISO(tz)
   const tomorrowStr = addDaysISO(today, 1)
   const weekEndStr = addDaysISO(today, 7)
-  const todayRange = dayRangeUTC(today)
+  const todayRange = dayRangeUTC(today, tz)
 
   // Arrivals select — includes new arrival pipeline fields
   const arrivalSelect =
@@ -88,7 +97,7 @@ export default async function DashboardPage() {
       .select('amount, method, type, payment_date')
       .eq('property_id', property.id)
       .eq('status', 'completed')
-      .gte('payment_date', dayRangeUTC(sevenDaysAgo).start),
+      .gte('payment_date', dayRangeUTC(sevenDaysAgo, tz).start),
 
     // Forecast: all active bookings overlapping the next 7 days
     supabase
@@ -179,9 +188,9 @@ export default async function DashboardPage() {
   // Build chart data server-side for initial render
   const chartData = Array.from({ length: 7 }, (_, i) => {
     const dayStr = addDaysISO(sevenDaysAgo, i)
-    const dayPayments = (weekPaymentsRes.data ?? []).filter((p) => dateOfInstant(p.payment_date) === dayStr)
+    const dayPayments = (weekPaymentsRes.data ?? []).filter((p) => dateOfInstant(p.payment_date, tz) === dayStr)
     return {
-      day: formatISODate(dayStr, { weekday: 'short' }),
+      day: formatISODate(dayStr, { weekday: 'short' }, locale),
       revenue: dayPayments.reduce((s, p) => s + (p.type === 'refund' ? -p.amount : p.amount), 0),
       cash: dayPayments
         .filter((p) => p.method === 'cash')
@@ -205,7 +214,7 @@ export default async function DashboardPage() {
     ).length
     return {
       date: dayStr,
-      label: i === 0 ? "Auj'" : formatISODate(dayStr, { weekday: 'short' }),
+      label: i === 0 ? t('dashboard.todayShort') : formatISODate(dayStr, { weekday: 'short' }, locale),
       occupied,
       total: totalBeds,
     }
@@ -253,5 +262,29 @@ export default async function DashboardPage() {
     .filter((i) => i.current_stock <= i.reorder_level)
     .map((i) => i.name)
 
-  return <DashboardCommandCenter property={property} initialData={initialData} trialDaysLeft={trialDaysLeft} lowStockItems={lowStockItems} />
+  // Online-sales alerts (migration 038) + bookings still without a bed, for
+  // the people who can fix them. channel_alerts errors before 038: no banner.
+  let channelAlerts: ChannelAlert[] = []
+  let unassigned: { id: string; check_in_date: string }[] = []
+  if (session.isOwner || session.role === 'manager' || session.role === 'receptionist') {
+    const [alertsRes, unassignedRes] = await Promise.all([
+      supabase.from('channel_alerts').select('id, kind, message, booking_id')
+        .eq('property_id', session.propertyId).is('resolved_at', null)
+        .order('created_at', { ascending: false }).limit(5),
+      supabase.from('bookings').select('id, check_in_date')
+        .eq('property_id', session.propertyId).is('bed_id', null)
+        .in('status', ['pending', 'confirmed', 'checked_in'])
+        .gte('check_out_date', today)
+        .order('check_in_date').limit(50),
+    ])
+    channelAlerts = alertsRes.error ? [] : ((alertsRes.data ?? []) as ChannelAlert[])
+    unassigned = unassignedRes.data ?? []
+  }
+
+  return (
+    <>
+      <ChannelAlertsBanner alerts={channelAlerts} unassigned={unassigned} />
+      <DashboardCommandCenter property={property} initialData={initialData} trialDaysLeft={trialDaysLeft} lowStockItems={lowStockItems} />
+    </>
+  )
 }

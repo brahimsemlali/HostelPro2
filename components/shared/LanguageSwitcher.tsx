@@ -2,7 +2,7 @@
 
 import { useLang } from '@/app/context/LanguageContext'
 import { cn } from '@/lib/utils'
-import type { Lang } from '@/lib/i18n'
+import { LANGUAGES } from '@/lib/i18n'
 
 interface Props {
   className?: string
@@ -12,10 +12,7 @@ interface Props {
 export function LanguageSwitcher({ className, variant = 'pill' }: Props) {
   const { lang, setLang } = useLang()
 
-  const options: { value: Lang; label: string }[] = [
-    { value: 'fr', label: 'FR' },
-    { value: 'en', label: 'EN' },
-  ]
+  const options = LANGUAGES.map(({ value }) => ({ value, label: value.toUpperCase() }))
 
   if (variant === 'subtle') {
     return (

@@ -4,8 +4,6 @@ import { useState, useMemo, useCallback } from 'react'
 import type { SubmitHandler } from 'react-hook-form'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
-import { format, subDays, startOfMonth, isWithinInterval, parseISO } from 'date-fns'
-import { fr } from 'date-fns/locale'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -49,7 +47,8 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { useT } from '@/app/context/LanguageContext'
-import { todayISO } from '@/lib/dates'
+import { addDaysISO } from '@/lib/dates'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -105,29 +104,25 @@ function getCat(key: string) {
   return CATEGORIES[key as CategoryKey] ?? CATEGORIES.autre
 }
 
-// ─── Currency formatter ───────────────────────────────────────────────────────
-
-const fmt = (n: number) =>
-  new Intl.NumberFormat('fr-MA', { style: 'currency', currency: 'MAD' }).format(n)
-
 // ─── Zod schemas ──────────────────────────────────────────────────────────────
+// Messages are i18n keys, translated where they are shown.
 
 const expenseSchema = z.object({
-  description: z.string().min(2, 'Description obligatoire'),
-  category: z.string().min(1, 'Catégorie obligatoire'),
-  amount: z.number().positive('Montant invalide'),
+  description: z.string().min(2, 'common.required'),
+  category: z.string().min(1, 'common.required'),
+  amount: z.number().positive('common.invalidValue'),
   payment_method: z.string().min(1),
-  expense_date: z.string().min(1, 'Date obligatoire'),
+  expense_date: z.string().min(1, 'common.required'),
   notes: z.string().optional(),
 })
 type ExpenseForm = z.infer<typeof expenseSchema>
 
 const inventorySchema = z.object({
-  name: z.string().min(2, 'Nom obligatoire'),
-  category: z.string().min(1, 'Catégorie obligatoire'),
-  unit: z.string().min(1, 'Unité obligatoire'),
-  current_stock: z.number().min(0, 'Stock invalide'),
-  reorder_level: z.number().min(0, 'Seuil invalide'),
+  name: z.string().min(2, 'common.required'),
+  category: z.string().min(1, 'common.required'),
+  unit: z.string().min(1, 'common.required'),
+  current_stock: z.number().min(0, 'common.invalidValue'),
+  reorder_level: z.number().min(0, 'common.invalidValue'),
   notes: z.string().optional(),
 })
 type InventoryForm = z.infer<typeof inventorySchema>
@@ -137,26 +132,18 @@ type InventoryForm = z.infer<typeof inventorySchema>
 const DATE_RANGE_VALUES = ['7d', '30d', 'month', '90d'] as const
 type DateRange = (typeof DATE_RANGE_VALUES)[number]
 
-function getDateRange(range: DateRange): { start: Date; end: Date } {
-  const end = new Date()
-  end.setHours(23, 59, 59, 999)
-  let start: Date
+/** Inclusive 'YYYY-MM-DD' bounds, from the property's today (never the browser's). */
+function getDateRange(range: DateRange, today: string): { start: string; end: string } {
   switch (range) {
     case '7d':
-      start = subDays(new Date(), 6)
-      break
+      return { start: addDaysISO(today, -6), end: today }
     case '30d':
-      start = subDays(new Date(), 29)
-      break
+      return { start: addDaysISO(today, -29), end: today }
     case 'month':
-      start = startOfMonth(new Date())
-      break
+      return { start: `${today.slice(0, 7)}-01`, end: today }
     case '90d':
-      start = subDays(new Date(), 89)
-      break
+      return { start: addDaysISO(today, -89), end: today }
   }
-  start.setHours(0, 0, 0, 0)
-  return { start, end }
 }
 
 // ─── Expense modal ────────────────────────────────────────────────────────────
@@ -173,9 +160,10 @@ function ExpenseModal({
   onSave: (expense: Expense) => void
 }) {
   const t = useT()
+  const loc = usePropertyLocale()
   const [saving, setSaving] = useState(false)
   const supabase = createClient()
-  const today = todayISO()
+  const today = loc.today()
 
   const {
     register,
@@ -245,7 +233,7 @@ function ExpenseModal({
               {...register('description')}
             />
             {errors.description && (
-              <p className="text-xs text-destructive">{errors.description.message}</p>
+              <p className="text-xs text-destructive">{t(errors.description.message ?? 'common.required')}</p>
             )}
           </div>
 
@@ -274,7 +262,7 @@ function ExpenseModal({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="amount">{t('payments.amountMad')}</Label>
+              <Label htmlFor="amount">{t('payments.amountMad')} ({loc.currencySymbol})</Label>
               <Input
                 id="amount"
                 type="number"
@@ -284,7 +272,7 @@ function ExpenseModal({
                 {...register('amount', { valueAsNumber: true })}
               />
               {errors.amount && (
-                <p className="text-xs text-destructive">{errors.amount.message}</p>
+                <p className="text-xs text-destructive">{t(errors.amount.message ?? 'common.invalidValue')}</p>
               )}
             </div>
           </div>
@@ -448,7 +436,7 @@ function InventoryModal({
             <Label htmlFor="inv-name">{t('expenses.itemName')}</Label>
             <Input id="inv-name" placeholder={t('expenses.itemNamePlaceholder')} {...register('name')} />
             {errors.name && (
-              <p className="text-xs text-destructive">{errors.name.message}</p>
+              <p className="text-xs text-destructive">{t(errors.name.message ?? 'common.required')}</p>
             )}
           </div>
 
@@ -509,7 +497,7 @@ function InventoryModal({
                 {...register('current_stock', { valueAsNumber: true })}
               />
               {errors.current_stock && (
-                <p className="text-xs text-destructive">{errors.current_stock.message}</p>
+                <p className="text-xs text-destructive">{t(errors.current_stock.message ?? 'common.invalidValue')}</p>
               )}
             </div>
             <div className="space-y-1.5">
@@ -522,7 +510,7 @@ function InventoryModal({
                 {...register('reorder_level', { valueAsNumber: true })}
               />
               {errors.reorder_level && (
-                <p className="text-xs text-destructive">{errors.reorder_level.message}</p>
+                <p className="text-xs text-destructive">{t(errors.reorder_level.message ?? 'common.invalidValue')}</p>
               )}
             </div>
           </div>
@@ -702,6 +690,8 @@ interface Props {
 
 export function ExpensesClient({ propertyId, initialExpenses, initialInventory }: Props) {
   const t = useT()
+  const loc = usePropertyLocale()
+  const fmt = loc.money
   const supabase = createClient()
   const [tab, setTab] = useState<'expenses' | 'inventory'>(() =>
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'inventory'
@@ -718,12 +708,12 @@ export function ExpensesClient({ propertyId, initialExpenses, initialInventory }
   // ─── Filtered expenses ─────────────────────────────────────────────────
 
   const filteredExpenses = useMemo(() => {
-    const { start, end } = getDateRange(dateRange)
+    const { start, end } = getDateRange(dateRange, loc.today())
     return expenses.filter((e) => {
-      const d = parseISO(e.expense_date)
-      return isWithinInterval(d, { start, end })
+      const d = e.expense_date.slice(0, 10)
+      return d >= start && d <= end
     })
-  }, [expenses, dateRange])
+  }, [expenses, dateRange, loc])
 
   // ─── Summary stats ─────────────────────────────────────────────────────
 
@@ -979,13 +969,12 @@ export function ExpensesClient({ propertyId, initialExpenses, initialInventory }
                 <div className="space-y-4">
                   {grouped.map(([date, dayExpenses]) => {
                     const dayTotal = dayExpenses.reduce((s, e) => s + e.amount, 0)
-                    const parsedDate = parseISO(date)
                     return (
                       <div key={date}>
                         {/* Day header */}
                         <div className="flex items-center justify-between mb-2">
                           <p className="text-[11px] font-semibold text-[#94A3B8] uppercase tracking-widest">
-                            {format(parsedDate, 'EEEE d MMMM', { locale: fr })}
+                            {loc.formatISO(date, { weekday: 'long', day: 'numeric', month: 'long' })}
                           </p>
                           <p className="text-xs font-semibold text-[#475569]">
                             {fmt(dayTotal)}

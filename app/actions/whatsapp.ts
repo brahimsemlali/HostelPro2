@@ -3,6 +3,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { createAdminClient, getUserSession } from '@/lib/supabase/server'
+import { createT, isLang } from '@/lib/i18n'
 
 // Guardrails: this action sends through the property's Meta WhatsApp token —
 // abuse (arbitrary numbers, huge lists) risks a permanent token ban.
@@ -30,19 +31,21 @@ async function getSupabase() {
 }
 
 export async function sendWhatsAppBroadcast(phones: string[], messageText: string, propertyId: string) {
+  const rawLang = (await cookies()).get('hp-lang')?.value
+  const t = createT(isLang(rawLang) ? rawLang : 'fr')
   const session = await getUserSession()
-  if (!session) return { success: false, error: 'Non autorisé' }
-  if (session.propertyId !== propertyId) return { success: false, error: 'Accès refusé' }
-  if (!ALLOWED_ROLES.includes(session.role)) return { success: false, error: 'Accès refusé' }
+  if (!session) return { success: false, error: t('activities.err.forbidden') }
+  if (session.propertyId !== propertyId) return { success: false, error: t('activities.err.forbidden') }
+  if (!ALLOWED_ROLES.includes(session.role)) return { success: false, error: t('activities.err.forbidden') }
 
   if (!Array.isArray(phones) || phones.length === 0) {
-    return { success: false, error: 'Aucun destinataire' }
+    return { success: false, error: t('whatsapp.err.noRecipients') }
   }
   if (phones.length > MAX_RECIPIENTS) {
-    return { success: false, error: `Maximum ${MAX_RECIPIENTS} destinataires par envoi` }
+    return { success: false, error: t('whatsapp.err.tooManyRecipients').replace('{n}', String(MAX_RECIPIENTS)) }
   }
   if (typeof messageText !== 'string' || !messageText.trim() || messageText.length > MAX_MESSAGE_LENGTH) {
-    return { success: false, error: 'Message invalide' }
+    return { success: false, error: t('whatsapp.err.invalidMessage') }
   }
 
   const supabase = await getSupabase()
@@ -66,7 +69,7 @@ export async function sendWhatsAppBroadcast(phones: string[], messageText: strin
   const phoneId = propertyResponse?.whatsapp_phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID
 
   if (!token || !phoneId || token === 'your_token') {
-    return { success: false, error: 'WhatsApp API is not configured for this property.' }
+    return { success: false, error: t('whatsapp.err.notConfigured') }
   }
 
   // Only allow numbers that belong to the property's guests — never
@@ -88,7 +91,7 @@ export async function sendWhatsAppBroadcast(phones: string[], messageText: strin
   const allowedPhones = cleanedPhones.filter((p) => p.length > 0 && knownNumbers.has(p))
 
   if (allowedPhones.length === 0) {
-    return { success: false, error: 'Aucun destinataire valide (numéros inconnus)' }
+    return { success: false, error: t('whatsapp.err.noValidRecipients') }
   }
 
   const waApiVersion = process.env.WHATSAPP_API_VERSION ?? 'v20.0'

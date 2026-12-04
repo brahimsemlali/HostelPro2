@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
   title: 'Connexion',
-  description: 'Connectez-vous à votre compte Sweet Reservation pour gérer votre hostel ou auberge au Maroc.',
+  description: 'Connectez-vous à votre compte Sweet Reservation pour gérer votre hostel ou auberge.',
   alternates: {
     canonical: 'https://www.sweetreservation.com/login',
   },

@@ -8,7 +8,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Plus, Trash2, Loader2, GripVertical, ShoppingBag, Pencil, Check, X } from 'lucide-react'
-import { formatCurrency } from '@/lib/utils'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { EmptyState } from '@/components/shared/EmptyState'
 
 type CatalogItem = {
@@ -29,6 +30,8 @@ interface Props {
 const EMOJI_OPTIONS = ['🍳','🛁','🔒','🗺️','✈️','🍽️','🚿','🧴','☕','🍺','🥗','🧺','🎒','🔑','🚗','🏊','🎾','📶','🛒','➕']
 
 export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
+  const t = useT()
+  const { money, currencySymbol } = usePropertyLocale()
   const [items, setItems] = useState<CatalogItem[]>(initial)
   const [loading, setLoading] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -50,15 +53,15 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
           default_price: parseFloat(form.default_price),
           sort_order: items.length,
         })
-        .select()
+        .select('id, property_id, name, emoji, default_price, sort_order, created_at')
         .single()
       if (error) throw error
       setItems((prev) => [...prev, data])
       setForm({ name: '', emoji: '➕', default_price: '' })
       setShowForm(false)
-      toast.success('Supplément ajouté au catalogue')
+      toast.success(t('extraCatalog.added'))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur')
+      toast.error(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setLoading(false)
     }
@@ -82,14 +85,14 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
           default_price: parseFloat(editForm.default_price),
         })
         .eq('id', id)
-        .select()
+        .select('id, property_id, name, emoji, default_price, sort_order, created_at')
         .single()
       if (error) throw error
       setItems((prev) => prev.map((i) => i.id === id ? data : i))
       setEditingId(null)
-      toast.success('Supplément mis à jour')
+      toast.success(t('extraCatalog.updated'))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur')
+      toast.error(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setLoading(false)
     }
@@ -102,9 +105,9 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
       const { error } = await supabase.from('extra_catalog').delete().eq('id', id)
       if (error) throw error
       setItems((prev) => prev.filter((i) => i.id !== id))
-      toast.success('Supplément supprimé')
+      toast.success(t('extraCatalog.deleted'))
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur')
+      toast.error(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setLoading(false)
     }
@@ -114,9 +117,9 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
     <div className="p-6 space-y-5 max-w-2xl mx-auto hp-page-in">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold text-[#0A1F1C]">Catalogue des suppléments</h1>
+          <h1 className="text-lg font-semibold text-[#0A1F1C]">{t('extraCatalog.title')}</h1>
           <p className="text-sm text-[#94A3B8] mt-0.5">
-            Créez vos propres suppléments avec vos tarifs. Ils apparaîtront comme boutons rapides lors de l&apos;ajout d&apos;extras.
+            {t('extraCatalog.subtitle')}
           </p>
         </div>
         {!showForm && (
@@ -126,7 +129,7 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
             onClick={() => setShowForm(true)}
           >
             <Plus className="w-4 h-4" />
-            Ajouter
+            {t('common.add')}
           </Button>
         )}
       </div>
@@ -135,12 +138,12 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
       {showForm && (
         <Card className="bg-white border border-[#0F6E56]/20 rounded-[16px] shadow-[0_2px_8px_rgba(15,110,86,0.08)]">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-semibold text-[#0A1F1C]">Nouveau supplément</CardTitle>
+            <CardTitle className="text-sm font-semibold text-[#0A1F1C]">{t('extraCatalog.new')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             {/* Emoji picker */}
             <div className="space-y-1.5">
-              <Label className="text-xs text-[#94A3B8]">Icône</Label>
+              <Label className="text-xs text-[#94A3B8]">{t('extraCatalog.icon')}</Label>
               <div className="flex flex-wrap gap-2">
                 {EMOJI_OPTIONS.map((e) => (
                   <button
@@ -161,16 +164,16 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label className="text-xs text-[#94A3B8]">Nom *</Label>
+                <Label className="text-xs text-[#94A3B8]">{t('common.name')} *</Label>
                 <Input
-                  placeholder="ex: Petit-déjeuner"
+                  placeholder={t('extraCatalog.namePlaceholder')}
                   value={form.name}
                   onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
                   className="h-9 text-sm border-[#E8ECF0] rounded-[10px]"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs text-[#94A3B8]">Prix par défaut (MAD) *</Label>
+                <Label className="text-xs text-[#94A3B8]">{t('extraCatalog.defaultPrice')} ({currencySymbol}) *</Label>
                 <Input
                   type="number"
                   placeholder="0"
@@ -189,7 +192,7 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
                 disabled={loading || !form.name || !form.default_price}
               >
                 {loading ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Plus className="w-3 h-3 mr-1" />}
-                Ajouter au catalogue
+                {t('extraCatalog.addToCatalog')}
               </Button>
               <Button
                 size="sm"
@@ -197,7 +200,7 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
                 className="border-[#E8ECF0]"
                 onClick={() => { setShowForm(false); setForm({ name: '', emoji: '➕', default_price: '' }) }}
               >
-                Annuler
+                {t('common.cancel')}
               </Button>
             </div>
           </CardContent>
@@ -211,8 +214,8 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
             icon={ShoppingBag}
             iconBg="bg-[#0F6E56]/10"
             iconColor="text-[#0F6E56]"
-            title="Aucun supplément dans votre catalogue"
-            description="Ajoutez vos suppléments (petit-déjeuner, navette, serviette…) avec vos propres tarifs."
+            title={t('extraCatalog.emptyTitle')}
+            description={t('extraCatalog.emptyDesc')}
           />
         </div>
       ) : (
@@ -247,14 +250,14 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
                           value={editForm.name}
                           onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
                           className="h-8 text-sm w-36 border-[#E8ECF0] rounded-[8px]"
-                          placeholder="Nom"
+                          placeholder={t('common.name')}
                         />
                         <Input
                           type="number"
                           value={editForm.default_price}
                           onChange={(e) => setEditForm((p) => ({ ...p, default_price: e.target.value }))}
                           className="h-8 text-sm w-24 border-[#E8ECF0] rounded-[8px]"
-                          placeholder="Prix"
+                          placeholder={currencySymbol}
                         />
                         <button
                           onClick={() => handleSaveEdit(item.id)}
@@ -277,7 +280,7 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
                       <span className="text-xl w-8 text-center flex-shrink-0">{item.emoji}</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-[#0A1F1C] truncate">{item.name}</p>
-                        <p className="text-xs text-[#94A3B8]">{formatCurrency(item.default_price)} / unité</p>
+                        <p className="text-xs text-[#94A3B8]">{money(item.default_price)} {t('extraCatalog.perUnit')}</p>
                       </div>
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <button
@@ -305,7 +308,7 @@ export function ExtraCatalogClient({ propertyId, catalog: initial }: Props) {
 
       {items.length > 0 && (
         <p className="text-xs text-[#C0CBD7] text-center">
-          {items.length} supplément{items.length > 1 ? 's' : ''} dans votre catalogue
+          {(items.length > 1 ? t('extraCatalog.countMany') : t('extraCatalog.countOne')).replace('{n}', String(items.length))}
         </p>
       )}
     </div>

@@ -19,7 +19,7 @@ import { MessageCircle, CheckCircle2, PhoneForwarded } from 'lucide-react'
 import { buildWhatsAppLink } from '@/lib/whatsapp/templates'
 import { cn } from '@/lib/utils'
 import { useT } from '@/app/context/LanguageContext'
-import { todayISO } from '@/lib/dates'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface Props {
   isOpen: boolean
@@ -30,6 +30,7 @@ interface Props {
 
 export function CreateActivityModal({ isOpen, onClose, onSuccess, propertyId }: Props) {
   const t = useT()
+  const loc = usePropertyLocale()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [type, setType] = useState<'free' | 'paid'>('free')
   const [sendWhatsapp, setSendWhatsapp] = useState(true)
@@ -137,7 +138,7 @@ export function CreateActivityModal({ isOpen, onClose, onSuccess, propertyId }: 
                     name="activity_date" 
                     type="date" 
                     required 
-                    min={todayISO()} 
+                    min={loc.today()} 
                     className="h-12 rounded-xl border-2 bg-muted/5 font-semibold"
                   />
                 </div>
@@ -182,7 +183,7 @@ export function CreateActivityModal({ isOpen, onClose, onSuccess, propertyId }: 
 
                 {type === 'paid' && (
                   <div className="space-y-1.5 animate-in slide-in-from-top-2 duration-300">
-                    <Label htmlFor="price" className="text-muted-foreground font-bold text-xs uppercase tracking-widest px-1">{t('activities.priceLabel')}</Label>
+                    <Label htmlFor="price" className="text-muted-foreground font-bold text-xs uppercase tracking-widest px-1">{t('activities.priceLabel')} ({loc.currencySymbol})</Label>
                     <Input id="price" name="price" type="number" step="0.01" min="0" required placeholder="0.00" className="h-12 rounded-xl border-2 border-amber-200 focus-visible:border-amber-500 font-black text-lg" />
                   </div>
                 )}

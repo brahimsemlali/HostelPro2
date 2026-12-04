@@ -121,7 +121,7 @@ export function MetricCard({
               />
             </div>
             <p className="text-[10px] font-medium text-[#94A3B8] mt-1 tabular-nums">
-              {progress}% d&apos;occupation
+              {progress}%
             </p>
           </div>
         )}

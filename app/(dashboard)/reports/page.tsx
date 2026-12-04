@@ -1,17 +1,17 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { addDaysISO, dayRangeUTC, todayISO } from '@/lib/dates'
 import { ReportsClient } from './ReportsClient'
 
 export default async function ReportsPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (!session.isOwner && session.role !== 'manager') redirect('/dashboard')
   if (session.hideRevenue) redirect('/dashboard')
 
   const supabase = await createClient()
 
-  const thirtyDaysAgoStr = addDaysISO(todayISO(), -29)
+  const thirtyDaysAgoStr = addDaysISO(todayISO(session.timezone), -29)
 
   const [propertyRes, bedsRes, paymentsRes, bookingsRes] = await Promise.all([
     supabase.from('properties').select('id, name, currency').eq('id', session.propertyId).single(),
@@ -23,7 +23,7 @@ export default async function ReportsPage() {
       .select('amount, method, payment_date, type')
       .eq('property_id', session.propertyId)
       .eq('status', 'completed')
-      .gte('payment_date', dayRangeUTC(thirtyDaysAgoStr).start),
+      .gte('payment_date', dayRangeUTC(thirtyDaysAgoStr, session.timezone).start),
 
     supabase
       .from('bookings')

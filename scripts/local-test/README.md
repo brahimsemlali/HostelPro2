@@ -8,6 +8,7 @@ Requirements: Docker Desktop running (`open -a Docker`) and the Supabase CLI on 
 | Command | What it does |
 |---|---|
 | `scripts/local-test/setup.sh` | Creates (or resets) the stack on ports 554xx, applies every migration except 011 (not in prod), grants table privileges like prod, seeds test data |
+| `SKIP_MIGRATIONS="036 037 038 039 041" scripts/local-test/setup.sh` | Same, but mirrors a production that lacks those migrations (run it twice if the stack was stopped: a stopped stack restarts from its old volume) |
 | `scripts/local-test/dev.sh` | `next dev` on http://127.0.0.1:3100 against the local stack (env vars override `.env.local`; dummy WhatsApp/LemonSqueezy keys) |
 | `scripts/local-test/check-roles.sh` | RLS / RPC checks for owner, manager, receptionist, housekeeping, anon and another tenant (invoicing + staff subscription gate) |
 | `scripts/local-test/stop.sh` | Stops the dev server and the stack |

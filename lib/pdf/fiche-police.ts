@@ -1,23 +1,25 @@
 import type { Guest, Booking, Property } from '@/types'
+import { DEFAULT_TZ, safeTimeZone, todayISO, formatISODate } from '@/lib/dates'
+import { intlLocale } from '@/lib/locale'
 
-type PropertyForPdf = Pick<Property, 'name' | 'city' | 'police_prefecture'>
+// Moroccan legal document: always French. `timezone` (optional, falls back to
+// Africa/Casablanca) only decides which calendar day "Date" prints.
+type PropertyForPdf = Pick<Property, 'name' | 'city' | 'police_prefecture'> & { timezone?: string | null }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-function frDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString('fr-FR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-  })
+// Booking and birth dates are calendar dates ('YYYY-MM-DD'): never parse them
+// through new Date() (a day early in zones west of UTC).
+function frDate(iso: string): string {
+  return formatISODate(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' }, intlLocale('fr'))
 }
 
-function todayFr(): string {
-  return new Date().toLocaleDateString('fr-FR', {
-    day: '2-digit', month: '2-digit', year: 'numeric',
-  })
+function todayFr(property: PropertyForPdf): string {
+  return frDate(todayISO(safeTimeZone(property.timezone ?? DEFAULT_TZ)))
 }
 
-function todayCompact(): string {
-  return new Date().toLocaleDateString('fr-FR').replace(/\//g, '')
+function todayCompact(property: PropertyForPdf): string {
+  return todayFr(property).replace(/\//g, '')
 }
 
 function genderLabel(gender: string | null | undefined): string {
@@ -57,7 +59,7 @@ function drawHeader(doc: InstanceType<typeof import('jspdf').default>, property:
 
   doc.setFontSize(11)
   doc.text(`Établissement : ${property.name}`,                                          14, 38)
-  doc.text(`Date : ${todayFr()}`,                                                       14, 45)
+  doc.text(`Date : ${todayFr(property)}`,                                                       14, 45)
   doc.text(`Préfecture / Arrondissement : ${property.police_prefecture ?? property.city ?? ''}`, 14, 52)
 }
 
@@ -106,7 +108,7 @@ export async function generateFicheDePolice(
   doc.text('Cachet de l\'établissement :', 105, finalY)
   doc.rect(105, finalY + 4, 70, 22)
 
-  doc.save(`fiche-police-${(guest.last_name ?? 'client').replace(/\s+/g, '-')}-${todayCompact()}.pdf`)
+  doc.save(`fiche-police-${(guest.last_name ?? 'client').replace(/\s+/g, '-')}-${todayCompact(property)}.pdf`)
 }
 
 // ─── batch fiche (night audit) ────────────────────────────────────────────────
@@ -153,5 +155,5 @@ export async function generateBatchFiches(
     doc.setTextColor(0)
   }
 
-  doc.save(`rapport-police-${todayCompact()}.pdf`)
+  doc.save(`rapport-police-${todayCompact(property)}.pdf`)
 }

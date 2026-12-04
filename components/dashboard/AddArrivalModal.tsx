@@ -4,8 +4,10 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { cn, isBedConflictError } from '@/lib/utils'
+import { cn, isBedConflictError, isRoomTypeFullError } from '@/lib/utils'
 import { BOOKING_SOURCES, NATIONALITIES, defaultCommissionRate } from '@/lib/constants'
+import { sourceLabel } from '@/components/bookings/source-label'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { toast } from 'sonner'
 import { logActivity } from '@/lib/activity'
 import {
@@ -66,6 +68,8 @@ export function AddArrivalModal({
 }: Props) {
   const supabase = createClient()
   const t = useT()
+  const pl = usePropertyLocale()
+  const tz = pl.timezone
 
   // ── Form state ─────────────────────────────────────────────────────────
   const [firstName, setFirstName] = useState('')
@@ -94,7 +98,7 @@ export function AddArrivalModal({
   // ── Reset on open ──────────────────────────────────────────────────────
   useEffect(() => {
     if (open) {
-      const today = todayISO()
+      const today = todayISO(tz)
       setFirstName('')
       setLastName('')
       setPhone('')
@@ -108,7 +112,7 @@ export function AddArrivalModal({
       setArrivalNotes('')
       setExpectedTime('')
     }
-  }, [open])
+  }, [open, tz])
 
   // ── Auto-fill price from bed base_price × nights ───────────────────────
   useEffect(() => {
@@ -197,7 +201,7 @@ export function AddArrivalModal({
           actionType: 'booking_created',
           entityType: 'booking',
           entityId: booking.id,
-          description: `Nouvelle arrivée prévue : ${guestName} (${new Date(checkInDate).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })})`,
+          description: `${t('arrival.activityPlanned')} : ${guestName} (${pl.formatISO(checkInDate, { day: '2-digit', month: '2-digit' })})`,
           meta: {
             guest_name: guestName,
             check_in_date: checkInDate,
@@ -206,13 +210,13 @@ export function AddArrivalModal({
         })
 
         toast.success(t('arrival.toast.saved').replace('{name}', guest.first_name), {
-          description: `${new Date(checkInDate).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`,
+          description: pl.formatISO(checkInDate, { weekday: 'long', day: 'numeric', month: 'long' }),
         })
 
         onSuccess()
         onClose()
       } catch (err) {
-        toast.error(isBedConflictError(err) ? t('checkin.bedConflict') : t('arrival.toast.error'))
+        toast.error(isRoomTypeFullError(err) ? t('checkin.roomTypeFull') : isBedConflictError(err) ? t('checkin.bedConflict') : t('arrival.toast.error'))
       } finally {
         setSaving(false)
       }
@@ -236,6 +240,7 @@ export function AddArrivalModal({
       onSuccess,
       onClose,
       t,
+      pl,
     ],
   )
 
@@ -323,7 +328,7 @@ export function AddArrivalModal({
                 <Input
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+212 6XX XXX XXX"
+                  placeholder={t('common.phonePlaceholder')}
                   className="h-11 rounded-xl border-[#E8ECF0] text-sm"
                 />
               </div>
@@ -364,7 +369,7 @@ export function AddArrivalModal({
                 {t('common.source')}
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {Object.entries(BOOKING_SOURCES).map(([key, label]) => (
+                {Object.keys(BOOKING_SOURCES).map((key) => (
                   <button
                     key={key}
                     type="button"
@@ -376,7 +381,7 @@ export function AddArrivalModal({
                         : 'bg-white border-[#E8ECF0] text-muted-foreground hover:border-[#0F6E56]/30',
                     )}
                   >
-                    {label}
+                    {sourceLabel(key, t)}
                   </button>
                 ))}
               </div>
@@ -422,7 +427,7 @@ export function AddArrivalModal({
                     {availableBeds.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.room?.name ? `${b.room.name} — ` : ''}
-                        {b.name} ({b.base_price} MAD/nuit)
+                        {b.name} ({pl.money(b.base_price)}/{t('common.night')})
                       </option>
                     ))}
                   </select>
@@ -507,7 +512,7 @@ export function AddArrivalModal({
               <textarea
                 value={arrivalNotes}
                 onChange={(e) => setArrivalNotes(e.target.value)}
-                placeholder="Ex: Vol Ryanair FR4521, arrivée ~16h. Demande lit bas."
+                placeholder={t('arrival.notesPlaceholder')}
                 rows={2}
                 className="w-full rounded-xl border border-[#E8ECF0] bg-white text-sm px-3 py-2.5 resize-none focus:ring-0 focus:border-[#0F6E56]/30 transition-colors placeholder:text-muted-foreground/50"
               />

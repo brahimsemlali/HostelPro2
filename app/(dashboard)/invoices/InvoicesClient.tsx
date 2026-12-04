@@ -7,14 +7,13 @@ import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, AlertTr
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { round2 } from '@/lib/money'
-import { byIssueOrder, formatAmount, invoicesToCsv, type Invoice } from '@/lib/invoicing'
+import { byIssueOrder, invoicesToCsv, type Invoice } from '@/lib/invoicing'
 import { downloadCsv } from '@/lib/csv'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 type Props = { month: string; invoices: Invoice[]; unavailable: boolean; isOwner: boolean }
 
-const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
-const mad = (n: number) => `${formatAmount(n)} MAD`
-const fmtDate = (d: string) => d.slice(0, 10).split('-').reverse().join('/')
 
 function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)
@@ -24,16 +23,19 @@ function shiftMonth(month: string, delta: number): string {
 
 export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props) {
   const router = useRouter()
-  const [y, m] = month.split('-').map(Number)
-  const label = `${MONTHS[m - 1]} ${y}`
+  const t = useT()
+  const loc = usePropertyLocale()
+  const mad = loc.money
+  const fmtDate = (d: string) => loc.formatISO(d.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const label = loc.formatISO(`${month}-01`, { month: 'long', year: 'numeric' })
 
   // Avoirs carry negative amounts, so plain sums give the net figures to declare.
   const sum = (f: (i: Invoice) => number) => round2(invoices.reduce((s, i) => s + f(i), 0))
   const kpis = [
-    { label: 'Factures émises', value: String(invoices.filter((i) => i.kind === 'invoice').length), sub: `${invoices.filter((i) => i.kind === 'credit_note').length} avoir(s)` },
-    { label: 'Chiffre d’affaires HT', value: mad(sum((i) => i.total_ht)), sub: 'net des avoirs' },
-    { label: 'TVA collectée', value: mad(sum((i) => i.total_tva)), sub: 'à déclarer' },
-    { label: 'Taxe de séjour facturée', value: mad(sum((i) => i.tourist_tax)), sub: 'à déclarer : voir Administratif' },
+    { label: t('invoices.kpi.issued'), value: String(invoices.filter((i) => i.kind === 'invoice').length), sub: t('invoices.kpi.creditNotes').replace('{n}', String(invoices.filter((i) => i.kind === 'credit_note').length)) },
+    { label: t('invoices.kpi.revenueHt'), value: mad(sum((i) => i.total_ht)), sub: t('invoices.kpi.netOfCredits') },
+    { label: t('invoices.kpi.vat'), value: mad(sum((i) => i.total_tva)), sub: t('invoices.kpi.toDeclare') },
+    { label: t('invoices.kpi.touristTax'), value: mad(sum((i) => i.tourist_tax)), sub: t('invoices.kpi.touristTaxSub') },
   ]
 
   function exportCsv() {
@@ -45,9 +47,9 @@ export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props)
   async function downloadPdf(inv: Invoice) {
     try {
       const { downloadFacturePdf } = await import('@/lib/pdf/facture')
-      await downloadFacturePdf(inv)
+      await downloadFacturePdf(inv, loc.currency)
     } catch {
-      toast.error('Impossible de générer le PDF')
+      toast.error(t('checkin.pdfError'))
     }
   }
 
@@ -56,28 +58,28 @@ export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props)
       {unavailable && (
         <div className="flex gap-3 p-4 rounded-[14px] bg-amber-50 border border-amber-200 text-amber-800 text-sm">
           <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-          La facturation n&apos;est pas encore activée sur cette base de données (migration 034).
+          {t('invoices.unavailable')}
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1 bg-white border border-[#E8ECF0] rounded-[12px] p-1">
-          <button aria-label="Mois précédent" className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => router.push(`/invoices?month=${shiftMonth(month, -1)}`)}>
+          <button aria-label={t('invoices.prevMonth')} className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => router.push(`/invoices?month=${shiftMonth(month, -1)}`)}>
             <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="px-2 text-sm font-medium text-[#0A1F1C] capitalize min-w-[130px] text-center">{label}</span>
-          <button aria-label="Mois suivant" className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => router.push(`/invoices?month=${shiftMonth(month, 1)}`)}>
+          <button aria-label={t('invoices.nextMonth')} className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => router.push(`/invoices?month=${shiftMonth(month, 1)}`)}>
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
         <div className="flex-1" />
         {isOwner && (
           <Link href="/settings/invoicing" className="inline-flex items-center gap-1.5 text-sm text-[#475569] hover:text-[#0F6E56] px-2">
-            <Settings2 className="w-4 h-4" />Infos légales
+            <Settings2 className="w-4 h-4" />{t('invoices.legalInfo')}
           </Link>
         )}
         <Button variant="outline" onClick={exportCsv} disabled={invoices.length === 0}>
-          <FileSpreadsheet className="w-4 h-4 mr-1.5" />Journal des ventes (CSV)
+          <FileSpreadsheet className="w-4 h-4 mr-1.5" />{t('invoices.salesJournalCsv')}
         </Button>
       </div>
 
@@ -97,9 +99,9 @@ export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props)
             <div className="w-12 h-12 rounded-full bg-[#0F6E56]/10 flex items-center justify-center mb-3">
               <FileText className="w-5 h-5 text-[#0F6E56]" />
             </div>
-            <p className="font-medium text-[#0A1F1C]">Aucune facture en {label}</p>
+            <p className="font-medium text-[#0A1F1C]">{t('invoices.emptyMonth').replace('{month}', label)}</p>
             <p className="text-sm text-[#94A3B8] mt-1 max-w-sm">
-              Les factures s&apos;émettent depuis la fiche d&apos;une réservation, bouton « Émettre la facture ».
+              {t('invoices.emptyHint')}
             </p>
           </div>
         ) : (
@@ -109,8 +111,8 @@ export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props)
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className={cn('text-sm font-medium', i.cancelled_at ? 'line-through text-[#94A3B8]' : 'text-[#0A1F1C]')}>{i.number}</span>
-                    {i.kind === 'credit_note' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-50 text-red-600 font-medium">Avoir</span>}
-                    {i.cancelled_at && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500 font-medium">Annulée</span>}
+                    {i.kind === 'credit_note' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-50 text-red-600 font-medium">{t('invoices.creditNote')}</span>}
+                    {i.cancelled_at && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500 font-medium">{t('invoices.cancelled')}</span>}
                   </div>
                   <p className="text-xs text-[#94A3B8] truncate">
                     {fmtDate(i.issue_date)} · {i.buyer.company_name ? `${i.buyer.company_name} (${i.buyer.name})` : i.buyer.name}
@@ -118,9 +120,9 @@ export function InvoicesClient({ month, invoices, unavailable, isOwner }: Props)
                 </div>
                 <span className={cn('text-sm tabular-nums', i.total_ttc < 0 ? 'text-red-600' : 'text-[#0A1F1C]')}>{mad(i.total_ttc)}</span>
                 {i.booking_id && (
-                  <Link href={`/bookings/${i.booking_id}`} className="hidden sm:inline text-xs text-[#0F6E56] hover:underline">Réservation</Link>
+                  <Link href={`/bookings/${i.booking_id}`} className="hidden sm:inline text-xs text-[#0F6E56] hover:underline">{t('invoices.booking')}</Link>
                 )}
-                <Button size="sm" variant="ghost" aria-label={`Télécharger ${i.number}`} onClick={() => downloadPdf(i)}>
+                <Button size="sm" variant="ghost" aria-label={`${t('common.download')} ${i.number}`} onClick={() => downloadPdf(i)}>
                   <Download className="w-4 h-4" />
                 </Button>
               </div>

@@ -1,10 +1,10 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { ExtraCatalogClient } from './ExtraCatalogClient'
 
 export default async function ExtraCatalogPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (!session.isOwner) redirect('/dashboard')
 
   const supabase = await createClient()

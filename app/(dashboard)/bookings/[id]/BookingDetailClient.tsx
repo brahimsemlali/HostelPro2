@@ -16,8 +16,9 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
-import { formatCurrency, formatDateShort, isBedConflictError } from '@/lib/utils'
-import { BOOKING_SOURCES } from '@/lib/constants'
+import { isBedConflictError, isRoomTypeFullError } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { sourceLabel } from '@/components/bookings/source-label'
 import { generateFicheDePolice } from '@/lib/pdf/fiche-police'
 import { generateInvoice } from '@/lib/pdf/invoice'
 import { buildWhatsAppLink, WHATSAPP_TEMPLATES } from '@/lib/whatsapp/templates'
@@ -33,6 +34,7 @@ import { logActivity } from '@/lib/activity'
 import { useT } from '@/app/context/LanguageContext'
 import { bedHasOtherOccupant } from '@/lib/bed-status'
 import { BookingInvoiceCard } from '@/components/invoices/BookingInvoiceCard'
+import { AssignBedCard, type FreeBed } from '@/components/bookings/AssignBedCard'
 import type { Invoice, PropertyLegal } from '@/lib/invoicing'
 
 type BedOption = { id: string; name: string; base_price: number; status: string; room: { name: string } | null }
@@ -47,12 +49,17 @@ interface Props {
   extrasTotal: number
   /** null until migration 034 (invoicing) is applied. */
   invoicing: { legal: PropertyLegal | null; invoices: Invoice[] } | null
+  /** Set when the booking has no bed yet (online booking, iCal import). */
+  assignBed?: { freeBeds: FreeBed[]; fromChannel: boolean } | null
 }
 
-export function BookingDetailClient({ booking, payments, extras, property, totalPaid, extrasTotal, invoicing }: Props) {
+export function BookingDetailClient({ booking, payments, extras, property, totalPaid, extrasTotal, invoicing, assignBed }: Props) {
   const router = useRouter()
   const t = useT()
   const session = useSession()
+  const pl = usePropertyLocale()
+  const { money: formatCurrency } = pl
+  const formatDateShort = (iso: string) => pl.formatISO(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' })
 
   const statusConfig: Record<string, { label: string; color: string }> = {
     pending:    { label: t('bookings.status.pending'),    color: 'bg-yellow-100 text-yellow-700' },
@@ -106,9 +113,9 @@ export function BookingDetailClient({ booking, payments, extras, property, total
       setLocalExtras((prev) => [...prev, data as BookingExtra])
       setExtraForm({ name: '', quantity: '1', unit_price: '' })
       setAddingExtra(false)
-      toast.success('Supplément ajouté')
+      toast.success(t('bookings.extraAdded'))
     } catch {
-      toast.error('Erreur lors de l\'ajout')
+      toast.error(t('bookings.extraAddError'))
     } finally {
       setSavingExtra(false)
     }
@@ -119,7 +126,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
     const supabase = createClient()
     const { error } = await supabase.from('booking_extras').delete().eq('id', id)
     if (error) {
-      toast.error('Erreur lors de la suppression')
+      toast.error(t('bookings.extraDeleteError'))
       setLocalExtras((prev) => [...prev, extras.find((e) => e.id === id)!].filter(Boolean))
     }
   }
@@ -131,7 +138,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
     const token = booking.pre_checkin_token
     if (!token) return toast.error(t('bookings.noToken'))
     const url = `${window.location.origin}/checkin/${token}`
-    const msg = `Bonjour ${guest?.first_name ?? ''} 👋\n\nPour accélérer votre check-in, veuillez remplir votre fiche en ligne avant votre arrivée :\n\n🔗 ${url}\n\nMerci et à bientôt chez *${property.name}*! 🏠`
+    const msg = WHATSAPP_TEMPLATES.pre_checkin[pl.lang]({ first_name: guest?.first_name ?? '' }, property, formatDateShort(booking.check_in_date), url)
     window.open(`https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank')
     toast.success(t('bookings.preArrivalSent'))
   }
@@ -143,8 +150,8 @@ export function BookingDetailClient({ booking, payments, extras, property, total
     if (!phone) return toast.error(t('whatsapp.noPhone'))
     const reviewUrl = property.review_url
     const msg = reviewUrl
-      ? `Merci ${guest.first_name} d'avoir séjourné chez *${property.name}*! 🙏\n\nVotre avis nous aide énormément. Auriez-vous 2 minutes?\n\n⭐ ${reviewUrl}\n\nÀ bientôt! 🌟`
-      : WHATSAPP_TEMPLATES.review_request.fr(guest, property)
+      ? `${WHATSAPP_TEMPLATES.review_request[pl.lang](guest, property)}\n\n⭐ ${reviewUrl}`
+      : WHATSAPP_TEMPLATES.review_request[pl.lang](guest, property)
     window.open(`https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(msg)}`, '_blank')
   }
 
@@ -158,6 +165,10 @@ export function BookingDetailClient({ booking, payments, extras, property, total
       const { error: statusErr } = await supabase.from('bookings').update({ status }).eq('id', booking.id)
       if (statusErr) {
         // e.g. reactivating a booking whose bed has since been rebooked
+        if (isRoomTypeFullError(statusErr)) {
+          toast.error(t('checkin.roomTypeFull'))
+          return
+        }
         if (isBedConflictError(statusErr)) {
           toast.error(t('checkin.bedConflict'))
           return
@@ -177,7 +188,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
           await supabase.from('housekeeping_tasks').insert({
             property_id: booking.property_id,
             bed_id: booking.bed_id,
-            title: `Nettoyage après départ — ${bed?.name ?? ''}`,
+            title: `${t('bookings.cleanAfterCheckout')} — ${bed?.name ?? ''}`,
             status: 'pending',
             priority: 'normal',
           })
@@ -210,11 +221,11 @@ export function BookingDetailClient({ booking, payments, extras, property, total
           total_spent: totalSpent,
         }).eq('id', booking.guest_id)
       }
-      const guestName = guest ? `${guest.first_name} ${guest.last_name}` : 'Client inconnu'
+      const guestName = guest ? `${guest.first_name} ${guest.last_name}` : t('bookings.unknownGuest')
       const actionMap: Record<string, { type: Parameters<typeof logActivity>[0]['actionType']; desc: string }> = {
         checked_in:  { type: 'check_in',          desc: `Check-in : ${guestName}` },
         checked_out: { type: 'check_out',          desc: `Check-out : ${guestName}` },
-        cancelled:   { type: 'booking_cancelled',  desc: `Réservation annulée : ${guestName}` },
+        cancelled:   { type: 'booking_cancelled',  desc: `${t('bookings.activityCancelled')} : ${guestName}` },
         no_show:     { type: 'booking_cancelled',  desc: `No-show : ${guestName}` },
       }
       const mapped = actionMap[status]
@@ -271,14 +282,14 @@ export function BookingDetailClient({ booking, payments, extras, property, total
         payment_date: new Date().toISOString(),
       })
       if (error) throw error
-      const guestName = guest ? `${guest.first_name} ${guest.last_name}` : 'Client inconnu'
+      const guestName = guest ? `${guest.first_name} ${guest.last_name}` : t('bookings.unknownGuest')
       logActivity({
         propertyId: booking.property_id,
         userId: session?.userId ?? null,
         staffName: session?.staffName ?? null,
         actionType: 'payment',
         entityType: 'payment',
-        description: `Paiement ${amount} MAD (${payForm.method}) — ${guestName}`,
+        description: `${t('payments.type.payment')} ${formatCurrency(amount)} (${methodLabels[payForm.method] ?? payForm.method}) — ${guestName}`,
         meta: { amount, method: payForm.method, guest_name: guestName },
       })
       toast.success(t('payments.saved'))
@@ -313,13 +324,13 @@ export function BookingDetailClient({ booking, payments, extras, property, total
 
   function handleGeneratePDF() {
     if (!guest) return toast.error(t('bookings.noGuestInfo'))
-    generateFicheDePolice(guest, booking, property)
+    generateFicheDePolice(guest, booking, { ...property, timezone: pl.timezone })
     toast.success(t('bookings.policeFormGenerated'))
   }
 
   function handleGenerateInvoice() {
     if (!guest) return toast.error(t('bookings.noGuestInfo'))
-    generateInvoice(guest, booking, property, payments, undefined, extras)
+    generateInvoice(guest, booking, { ...property, currency: pl.currency, country: pl.country, timezone: pl.timezone }, payments, undefined, extras, pl.lang)
     toast.success(t('bookings.invoiceGenerated'))
   }
 
@@ -329,12 +340,13 @@ export function BookingDetailClient({ booking, payments, extras, property, total
     if (!phone) return toast.error(t('whatsapp.noPhone'))
 
     let msg = ''
-    if (templateKey === 'welcome') msg = WHATSAPP_TEMPLATES.welcome.fr(guest, property, booking)
-    else if (templateKey === 'checkout_reminder') msg = WHATSAPP_TEMPLATES.checkout_reminder.fr(guest, property)
+    if (templateKey === 'welcome') msg = WHATSAPP_TEMPLATES.welcome[pl.lang](guest, property, booking)
+    else if (templateKey === 'checkout_reminder') msg = WHATSAPP_TEMPLATES.checkout_reminder[pl.lang](guest, property)
     else if (templateKey === 'payment_reminder') {
       const activeInvoice = invoicing?.invoices.find((i) => i.kind === 'invoice' && !i.cancelled_at)
-      msg = WHATSAPP_TEMPLATES.payment_reminder.fr(guest, dynamicBalance, {
+      msg = WHATSAPP_TEMPLATES.payment_reminder[pl.lang](guest, dynamicBalance, {
         propertyName: property.name,
+        currency: pl.currency,
         invoiceNumber: activeInvoice?.number ?? null,
         bankDetails: invoicing?.legal?.bank_details ?? null,
       })
@@ -403,13 +415,17 @@ export function BookingDetailClient({ booking, payments, extras, property, total
         )}
       </div>
 
+      {assignBed && (
+        <AssignBedCard bookingId={booking.id} freeBeds={assignBed.freeBeds} fromChannel={assignBed.fromChannel} />
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Booking info */}
         <Card className="bg-white border border-[#E8ECF0] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
           <CardHeader className="pb-3"><CardTitle className="text-[11px] font-semibold uppercase tracking-widest text-[#94A3B8]">{t('bookings.detailsTitle')}</CardTitle></CardHeader>
           <CardContent className="space-y-2 text-sm">
             {([
-              [t('bookings.source'), BOOKING_SOURCES[booking.source] ?? booking.source],
+              [t('bookings.source'), sourceLabel(booking.source, t)],
               [t('bookings.externalRef'), booking.external_booking_id ?? '—'],
               [t('bookings.adults'), String(booking.adults)],
               [t('bookings.commission'), `${booking.commission_rate}%`],
@@ -460,7 +476,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                   <button
                     onClick={() => handleDeleteExtra(e.id)}
                     className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-600 transition-opacity"
-                    title="Supprimer"
+                    title={t('common.delete')}
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -476,7 +492,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                 <div className="grid grid-cols-5 gap-1.5">
                   <Input
                     className="col-span-2 h-7 text-xs"
-                    placeholder="Nom (petit-déj…)"
+                    placeholder={t('bookings.extraItemPlaceholder')}
                     value={extraForm.name}
                     onChange={(e) => setExtraForm((p) => ({ ...p, name: e.target.value }))}
                     autoFocus
@@ -485,7 +501,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                     className="h-7 text-xs"
                     type="number"
                     min={1}
-                    placeholder="Qté"
+                    placeholder={t('bookings.extraQty')}
                     value={extraForm.quantity}
                     onChange={(e) => setExtraForm((p) => ({ ...p, quantity: e.target.value }))}
                   />
@@ -494,7 +510,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                     type="number"
                     min={0}
                     step="0.01"
-                    placeholder="Prix"
+                    placeholder={t('bookings.extraPrice')}
                     value={extraForm.unit_price}
                     onChange={(e) => setExtraForm((p) => ({ ...p, unit_price: e.target.value }))}
                   />
@@ -513,7 +529,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                 onClick={() => setAddingExtra(true)}
                 className="flex items-center gap-1 text-xs text-[#0F6E56] hover:text-[#0c5a46] pl-2 transition-colors"
               >
-                <Plus className="w-3 h-3" /> Ajouter un supplément
+                <Plus className="w-3 h-3" /> {t('bookings.addExtra')}
               </button>
             )}
             <div className="flex justify-between font-bold text-[#0A1F1C] pt-1 border-t border-[#F0F4F7]">
@@ -538,10 +554,10 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                   return (
                     <div key={p.id} className="flex justify-between text-xs">
                       <span className="text-[#94A3B8]">
-                        {methodLabels[p.method]} · {formatDateShort(p.payment_date)}
+                        {methodLabels[p.method]} · {pl.formatDateShort(p.payment_date)}
                         {notReceived && (
                           <span className={cn('ml-1.5 px-1.5 py-px rounded-full text-[10px] font-medium', p.status === 'failed' ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-700')}>
-                            {p.status === 'failed' ? 'Échoué' : 'En attente'}
+                            {p.status === 'failed' ? t('bookings.paymentFailed') : t('payments.pending')}
                           </span>
                         )}
                       </span>
@@ -564,11 +580,11 @@ export function BookingDetailClient({ booking, payments, extras, property, total
             <AlertTriangle className="w-5 h-5 text-red-600" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-black text-red-900">Paiement en attente : {formatCurrency(dynamicBalance)}</p>
-            <p className="text-xs text-red-700 mt-0.5">Ce client doit encore payer avant le départ. Le checkout est bloqué.</p>
+            <p className="text-sm font-black text-red-900">{t('bookings.paymentPending')} : {formatCurrency(dynamicBalance)}</p>
+            <p className="text-xs text-red-700 mt-0.5">{t('bookings.checkoutBlockedDesc')}</p>
           </div>
           <Button size="sm" className="bg-red-600 hover:bg-red-700 text-white rounded-[10px] flex-shrink-0" onClick={openPaymentDialog}>
-            <Plus className="w-3 h-3 mr-1" />Encaisser
+            <Plus className="w-3 h-3 mr-1" />{t('dashboard.collect')}
           </Button>
         </div>
       )}
@@ -670,7 +686,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
         <BookingInvoiceCard
           booking={booking}
           bedLabel={booking.bed ? [booking.bed.room?.name, booking.bed.name].filter(Boolean).join(' - ') : null}
-          guestName={guest ? `${guest.first_name} ${guest.last_name.toUpperCase()}` : 'Client'}
+          guestName={guest ? `${guest.first_name} ${guest.last_name.toUpperCase()}` : t('bookings.unknownGuest')}
           extras={localExtras}
           legal={invoicing.legal}
           invoices={invoicing.invoices}
@@ -713,30 +729,30 @@ export function BookingDetailClient({ booking, payments, extras, property, total
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-500" />
-              Solde impayé — {formatCurrency(dynamicBalance)}
+              {t('bookings.unpaidBalance')} — {formatCurrency(dynamicBalance)}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-3 pt-1">
             <p className="text-sm text-muted-foreground">
-              Ce client a un solde en attente avant le départ. Que voulez-vous faire&nbsp;?
+              {t('bookings.unpaidQuestion')}
             </p>
             <div className="rounded-[10px] bg-[#F4F6F8] p-3 space-y-1 text-sm">
               <div className="flex justify-between text-[#475569]">
-                <span>Hébergement</span>
+                <span>{t('bookings.accommodation')}</span>
                 <span>{formatCurrency(booking.total_price)}</span>
               </div>
               {extrasTotal > 0 && (
                 <div className="flex justify-between text-[#475569]">
-                  <span>Suppléments</span>
+                  <span>{t('bookings.extras')}</span>
                   <span>{formatCurrency(extrasTotal)}</span>
                 </div>
               )}
               <div className="flex justify-between text-[#475569]">
-                <span>Payé</span>
+                <span>{t('dashboard.pay.paid')}</span>
                 <span className="text-[#0F6E56]">−{formatCurrency(totalPaid)}</span>
               </div>
               <div className="flex justify-between font-semibold text-amber-700 border-t border-[#E8ECF0] pt-1">
-                <span>Reste dû</span>
+                <span>{t('payments.balance')}</span>
                 <span>{formatCurrency(dynamicBalance)}</span>
               </div>
             </div>
@@ -744,7 +760,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
               className="w-full bg-[#0F6E56] hover:bg-[#0c5a46]"
               onClick={() => { setCheckoutConfirmOpen(false); openPaymentDialog() }}
             >
-              <Plus className="w-3 h-3 mr-1" />Encaisser le solde
+              <Plus className="w-3 h-3 mr-1" />{t('bookings.collectBalance')}
             </Button>
             {(guest?.whatsapp ?? guest?.phone) && (
               <Button
@@ -752,7 +768,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
                 className="w-full text-[#128C4A] border-[#25D366]/40 hover:bg-[#25D366]/5"
                 onClick={() => handleWhatsApp('payment_reminder')}
               >
-                <MessageSquare className="w-3 h-3 mr-1" />Envoyer le rappel de paiement (WhatsApp)
+                <MessageSquare className="w-3 h-3 mr-1" />{t('bookings.sendPaymentReminder')}
               </Button>
             )}
             <Button
@@ -761,7 +777,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
               onClick={() => { setCheckoutConfirmOpen(false); handleStatusChange('checked_out') }}
               disabled={loading}
             >
-              Checkout sans paiement (annuler le solde)
+              {t('bookings.checkoutWithoutPayment')}
             </Button>
           </div>
         </DialogContent>
@@ -775,7 +791,7 @@ export function BookingDetailClient({ booking, payments, extras, property, total
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-1.5">
-              <Label>{t('payments.amountMad')} *</Label>
+              <Label>{t('payments.amount')} ({pl.currencySymbol}) *</Label>
               <Input type="number" min="0" step="0.01" value={payForm.amount} onChange={(e) => setPayForm(p => ({ ...p, amount: e.target.value }))} placeholder="0" />
             </div>
             <div className="grid grid-cols-2 gap-3">

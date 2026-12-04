@@ -1,15 +1,15 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { todayISO } from '@/lib/dates'
 import { BedMapClient } from './BedMapClient'
 import { BED_MAP_BOOKING_SELECT } from '@/lib/bed-status'
 
 export default async function BedsPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
 
   const supabase = await createClient()
-  const today = todayISO()
+  const today = todayISO(session.timezone)
 
   const [propertyRes, roomsRes, bedsRes, activeBookingsRes] = await Promise.all([
     supabase.from('properties').select('id, name').eq('id', session.propertyId).single(),

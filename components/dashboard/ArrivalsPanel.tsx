@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { BOOKING_SOURCES } from '@/lib/constants'
+import { sourceLabel } from '@/components/bookings/source-label'
 import { buildWhatsAppLink } from '@/lib/whatsapp/templates'
 import {
   LogIn,
@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { useT } from '@/app/context/LanguageContext'
-import { todayISO } from '@/lib/dates'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -125,15 +125,6 @@ function getArrivalStatus(booking: ArrivalBooking, t: (key: string) => string): 
 
 // ── Date helpers ─────────────────────────────────────────────────────────────
 
-function formatDateLabel(dateStr: string): string {
-  const date = new Date(dateStr + 'T00:00:00')
-  return date.toLocaleDateString('fr-FR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-  })
-}
-
 function groupByDate(bookings: ArrivalBooking[]): Record<string, ArrivalBooking[]> {
   const groups: Record<string, ArrivalBooking[]> = {}
   for (const b of bookings) {
@@ -167,6 +158,8 @@ export function ArrivalsPanel({
 }: ArrivalsProps) {
   const [activeTab, setActiveTab] = useState<ArrivalTab>('today')
   const t = useT()
+  const pl = usePropertyLocale()
+  const today = pl.today()
 
   const tabs: { key: ArrivalTab; label: string; count: number }[] = [
     { key: 'today', label: t('common.today'), count: arrivalsToday.length },
@@ -258,7 +251,7 @@ export function ArrivalsPanel({
               <div key={date} className="space-y-2">
                 <div className="flex items-center gap-2 pt-2 first:pt-0">
                   <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                    {formatDateLabel(date)}
+                    {pl.formatISO(date, { weekday: 'short', day: 'numeric', month: 'short' })}
                   </span>
                   <span className="flex-1 h-px bg-muted/30" />
                   <span className="text-[10px] font-bold text-muted-foreground tabular-nums">
@@ -271,7 +264,7 @@ export function ArrivalsPanel({
                     booking={booking}
                     isLoading={checkingIn.has(booking.id)}
                     onCheckIn={() => onQuickCheckIn(booking)}
-                    canCheckIn={date <= todayISO()}
+                    canCheckIn={date <= today}
                     appUrl={appUrl}
                     index={i}
                     t={t}
@@ -379,7 +372,7 @@ function ArrivalCard({
                   sourceColors[booking.source],
                 )}
               >
-                {BOOKING_SOURCES[booking.source] ?? booking.source}
+                {sourceLabel(booking.source, t)}
               </Badge>
               <span className="text-[10px] font-bold text-muted-foreground">
                 {bed?.room?.name} {bed?.name}
@@ -478,7 +471,7 @@ function ArrivalCard({
             <a
               href={buildWhatsAppLink(
                 contactNum,
-                `Bonjour ${guest?.first_name ?? ''} ! Pour accélérer votre arrivée, remplissez ce formulaire : ${preCheckinUrl}`,
+                t('arrival.precheckinMessage').replace('{name}', guest?.first_name ?? '').replace('{url}', preCheckinUrl),
               )}
               target="_blank"
               rel="noreferrer"

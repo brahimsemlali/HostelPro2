@@ -1,15 +1,15 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { todayISO } from '@/lib/dates'
 import { WhatsAppClient } from './WhatsAppClient'
 
 export default async function WhatsAppPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (session.role === 'housekeeping' || session.role === 'receptionist') redirect('/dashboard')
 
   const supabase = await createClient()
-  const today = todayISO()
+  const today = todayISO(session.timezone)
 
   const [propertyRes, messagesRes, activeBookingsRes] = await Promise.all([
     supabase.from('properties').select('id, name, phone, wifi_password, check_out_time').eq('id', session.propertyId).single(),

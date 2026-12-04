@@ -23,12 +23,11 @@ import {
   ClipboardList, ChevronDown, ChevronRight,
 } from 'lucide-react'
 import { cn, todayISO } from '@/lib/utils'
-import { format, parseISO } from 'date-fns'
-import { fr } from 'date-fns/locale'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import type { HousekeepingTask, TaskStatus, TaskPriority, UserSession } from '@/types'
 import { useT } from '@/app/context/LanguageContext'
 import { useNow } from '@/hooks/useNow'
-import { minutesUntilMoroccoTime } from '@/lib/dates'
+import { minutesUntilWallTime } from '@/lib/dates'
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -86,6 +85,7 @@ function TaskCard({
   onDelete: (id: string) => void
 }) {
   const t = useT()
+  const pl = usePropertyLocale()
   const PRIORITY_CONFIG: Record<TaskPriority, { label: string; badgeClass: string }> = {
     low:    { label: t('maintenance.priority.low'),    badgeClass: 'bg-gray-100 text-gray-600 border-gray-200' },
     normal: { label: t('maintenance.priority.normal'), badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' },
@@ -133,11 +133,11 @@ function TaskCard({
                   // Compare date-only strings (both local YYYY-MM-DD). Parsing a
                   // DATE with new Date() gives UTC midnight, which flags a task
                   // due *today* as overdue for most of the local day.
-                  task.due_date < todayISO() && !isDone
+                  task.due_date < pl.today() && !isDone
                     ? 'text-red-600 font-medium'
                     : '',
                 )}>
-                  {t('housekeeping.due')} {format(parseISO(task.due_date), 'dd MMM', { locale: fr })}
+                  {t('housekeeping.due')} {pl.formatISO(task.due_date.slice(0, 10), { day: '2-digit', month: 'short' })}
                 </span>
               )}
               {canManage && task.assigned_to && (
@@ -378,6 +378,7 @@ export function HousekeepingClient({
   session,
 }: Props) {
   const t = useT()
+  const { timezone: tz } = usePropertyLocale()
   const setDirtyBedsCount = useAppStore((s) => s.setDirtyBedsCount)
   const setRealtimeConnected = useAppStore((s) => s.setRealtimeConnected)
 
@@ -398,7 +399,7 @@ export function HousekeepingClient({
   const cleanedCount = beds.filter((b) => b.status === 'available' || localCleanIds.has(b.bedId)).length
   // 0 until mounted (both countdown badges require > 0), so SSR and hydration match.
   const now = useNow()
-  const minsToCheckIn = now == null ? 0 : minutesUntilMoroccoTime(checkInTime, now)
+  const minsToCheckIn = now == null ? 0 : minutesUntilWallTime(checkInTime, now, tz)
   const priorityBeds = beds.filter((b) => b.isPriority && !localCleanIds.has(b.bedId) && b.status !== 'available')
 
   // ── Tasks state ──────────────────────────────────────────────────────────
@@ -421,7 +422,7 @@ export function HousekeepingClient({
   // ── Re-fetch beds ────────────────────────────────────────────────────────
   const refreshBeds = useCallback(async () => {
     const supabase = createClient()
-    const today = todayISO()
+    const today = todayISO(tz)
 
     const [bedsRes, checkoutsRes, arrivalsRes] = await Promise.all([
       supabase.from('beds').select('id, name, status, room_id').eq('property_id', propertyId).order('name'),
@@ -459,7 +460,7 @@ export function HousekeepingClient({
       })
 
     setBeds(updated)
-  }, [propertyId])
+  }, [propertyId, tz])
 
   // ── Realtime ─────────────────────────────────────────────────────────────
   // Debounced so event bursts coalesce into one refetch instead of one per event.

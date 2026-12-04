@@ -1,11 +1,11 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { addDaysISO, businessDateISO, dayRangeUTC } from '@/lib/dates'
 import { NightAuditClient } from './NightAuditClient'
 
 export default async function NightAuditPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   // Night audit requires manager or owner
   if (!session.isOwner && session.role !== 'manager') redirect('/dashboard')
 
@@ -18,10 +18,11 @@ export default async function NightAuditPage() {
     else redirect('/login?error=service_unavailable')
   }
 
-  // The audit closes a *business* day in Morocco: an audit finished at 01:30
-  // still belongs to the previous day (the server runs in UTC — lib/dates).
-  const today = businessDateISO()
-  const dayRange = dayRangeUTC(today)
+  // The audit closes a *business* day in the property's zone: an audit
+  // finished at 01:30 still belongs to the previous day (the server runs in
+  // UTC — lib/dates).
+  const today = businessDateISO(session.timezone)
+  const dayRange = dayRangeUTC(today, session.timezone)
 
   // Every column the fiche-de-police PDF prints (lib/pdf/fiche-police.ts)
   const ficheGuest =
@@ -72,8 +73,9 @@ export default async function NightAuditPage() {
   const tomorrowArrivals = tomorrowRes.data
   const existingAudit = auditRes.data?.[0] ?? null
 
-  // Police report: foreign guests who checked in today (Moroccan nationals
-  // are not on the fiche-de-police register)
+  // Police report: in Morocco, foreign guests who checked in today (Moroccan
+  // nationals are not on the fiche-de-police register). Elsewhere every guest
+  // who checked in today is listed (most countries register all guests).
   const isMoroccan = (n: string | null | undefined) => !!n && /^(maroc|morocco|ma|marocaine?|moroccan|المغرب)$/i.test(n.trim())
   const foreignGuestsToday = (todayCheckIns ?? []).filter((b) => {
     const g = b.guest as unknown as { nationality?: string | null } | null

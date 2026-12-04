@@ -8,7 +8,8 @@
 import type { jsPDF as JsPDF } from 'jspdf'
 import { formatAmount } from '@/lib/invoicing'
 import { touristTaxDue, type StayStats } from '@/lib/declarations'
-import { formatISODate, todayISO } from '@/lib/dates'
+import { DEFAULT_TZ, formatISODate, safeTimeZone, todayISO } from '@/lib/dates'
+import { DEFAULT_CURRENCY, intlLocale } from '@/lib/locale'
 
 const TEAL: [number, number, number] = [15, 110, 86]
 const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
@@ -21,6 +22,10 @@ export type DeclarationProperty = {
   legal_name?: string | null
   ice?: string | null
   if_number?: string | null
+  /** Property zone for "Édité le" (defaults to Africa/Casablanca). */
+  timezone?: string | null
+  /** Property currency for the tourist-tax amounts (defaults to MAD). */
+  currency?: string | null
 }
 
 // WinAnsi covers Latin-1 plus a few typographic signs; everything else → "?".
@@ -34,7 +39,7 @@ export const monthLabel = (month: string) => {
   const [y, m] = month.split('-').map(Number)
   return `${MONTHS[m - 1]} ${y}`
 }
-const fr = (iso: string) => formatISODate(iso, { day: '2-digit', month: '2-digit', year: 'numeric' })
+const fr = (iso: string) => formatISODate(iso, { day: '2-digit', month: '2-digit', year: 'numeric' }, intlLocale('fr'))
 
 async function newDoc(orientation: 'p' | 'l' = 'p') {
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
@@ -55,7 +60,7 @@ function header(doc: JsPDF, title: string, subtitle: string, p: DeclarationPrope
   ].filter(Boolean)
   left.forEach((l, i) => doc.text(latin1(l), 14, 33 + i * 5))
   doc.setFontSize(9).setTextColor(120, 120, 120)
-  doc.text(`Édité le ${fr(todayISO())}`, W - 14, 18, { align: 'right' })
+  doc.text(`Édité le ${fr(todayISO(safeTimeZone(p.timezone ?? DEFAULT_TZ)))}`, W - 14, 18, { align: 'right' })
   doc.setTextColor(0, 0, 0)
   return 33 + left.length * 5 + 4
 }
@@ -89,13 +94,14 @@ function provisionalLine(stats: StayStats): string | null {
 // ── Taxe de séjour ──────────────────────────────────────────────────────────
 export async function buildTouristTaxPdf(stats: StayStats, ratePerNight: number, p: DeclarationProperty): Promise<JsPDF> {
   const { doc, autoTable } = await newDoc()
+  const cur = p.currency || DEFAULT_CURRENCY
   let y = header(doc, 'Récapitulatif taxe de séjour', `Période : ${monthLabel(stats.month)}`, p)
   const prov = provisionalLine(stats)
   if (prov) { doc.setFontSize(9.5).setTextColor(200, 90, 0).text(prov, 14, y); doc.setTextColor(0, 0, 0); y += 6 }
 
   autoTable(doc, {
     startY: y,
-    head: [['', 'Arrivées', 'Nuitées', 'Taux (MAD)', 'Montant (MAD)']],
+    head: [['', 'Arrivées', 'Nuitées', `Taux (${cur})`, `Montant (${cur})`]],
     body: [
       ['Résidents (Maroc)', String(stats.residents.arrivals), String(stats.residents.nights), formatAmount(ratePerNight), formatAmount(touristTaxDue(stats.residents.nights, ratePerNight))],
       ['Non-résidents', String(stats.nonResidents.arrivals), String(stats.nonResidents.nights), formatAmount(ratePerNight), formatAmount(touristTaxDue(stats.nonResidents.nights, ratePerNight))],

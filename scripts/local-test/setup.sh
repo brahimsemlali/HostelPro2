@@ -33,6 +33,9 @@ i=0
 for f in $(ls "$REPO"/supabase/migrations/*.sql | sort); do
   b=${f:t}
   [[ $b == 011_owner_whatsapp_api.sql ]] && continue
+  # PROD_MIRROR: skip migrations production doesn't have yet, e.g.
+  #   SKIP_MIGRATIONS="036 037 038 039 041" scripts/local-test/setup.sh
+  [[ " ${SKIP_MIGRATIONS:-} " == *" ${b%%_*} "* ]] && continue
   i=$((i + 1))
   cp "$f" "supabase/migrations/$(printf '20260101%06d' $i)_${b#*_}"
 done
@@ -46,7 +49,8 @@ fi
 # Newer Supabase stacks don't auto-grant table privileges on `public`; the
 # production project (older) does. Mirror production, then re-apply the
 # deliberate REVOKEs from migrations 032/033/034.
-docker exec -i "$CONTAINER" psql -U postgres -q -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL'
+# With SKIP_MIGRATIONS some REVOKEs name objects that don't exist: don't stop on them.
+docker exec -i "$CONTAINER" psql -U postgres -q -v ON_ERROR_STOP=$([[ -n ${SKIP_MIGRATIONS:-} ]] && echo 0 || echo 1) >/dev/null 2>&1 <<'SQL'
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
@@ -58,6 +62,27 @@ REVOKE ALL ON FUNCTION next_invoice_seq(UUID, TEXT, INT) FROM PUBLIC, anon, auth
 REVOKE ALL ON FUNCTION issue_invoice(UUID, JSONB, JSONB, JSONB) FROM anon;
 REVOKE ALL ON FUNCTION issue_credit_note(UUID, TEXT) FROM anon;
 REVOKE ALL ON FUNCTION subscription_gate(UUID) FROM anon;
+-- 036 / 037: trigger functions and the channel queue are server-only.
+REVOKE ALL ON FUNCTION trg_rooms_default_room_type(), trg_room_types_default_plan(), trg_bookings_room_type(),
+  trg_rooms_retype(), trg_bookings_capacity_guard(), trg_rate_calendar_property(), trg_rate_plans_property(),
+  trg_beds_room_type_occupancy()
+  FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON channel_ari_queue, channel_booking_revisions FROM anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON channel_connections, channel_sync_log FROM anon, authenticated;
+REVOKE ALL ON SEQUENCE channel_ari_queue_id_seq, channel_booking_revisions_id_seq, channel_sync_log_id_seq FROM anon, authenticated;
+REVOKE ALL ON FUNCTION channel_enqueue(UUID, UUID, TEXT, DATE, DATE, TEXT), trg_bookings_channel_enqueue(),
+  trg_beds_channel_enqueue(), trg_rooms_channel_enqueue(), trg_rate_calendar_channel_enqueue(),
+  trg_room_types_channel_enqueue() FROM PUBLIC, anon, authenticated;
+-- 038: the import RPC is service-role only.
+REVOKE ALL ON FUNCTION apply_channel_revision(TEXT), channel_units_for_room(TEXT, JSONB), channel_source(TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION apply_channel_revision(TEXT) TO service_role;
+REVOKE INSERT, DELETE ON channel_alerts FROM anon, authenticated;
+REVOKE ALL ON channel_alerts FROM anon;
+REVOKE ALL ON SEQUENCE channel_alerts_id_seq FROM anon, authenticated;
+-- 039: worker helpers are service-role only.
+REVOKE ALL ON FUNCTION channel_claim_queue(INT), channel_rate_nights(UUID, DATE, DATE), channel_enqueue_full(UUID) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION property_today(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION channel_claim_queue(INT), channel_rate_nights(UUID, DATE, DATE), channel_enqueue_full(UUID) TO service_role;
 SQL
 
 eval "$(supabase status -o env 2>/dev/null | grep -E '^(ANON_KEY|SERVICE_ROLE_KEY)=')"

@@ -1,12 +1,12 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { isSubscriptionBlocked } from '@/lib/billing'
 import { BillingClient } from './BillingClient'
 import { SubscriptionSuspendedNotice } from './SubscriptionSuspendedNotice'
 
 export default async function BillingPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
 
   // Non-owner staff can't manage billing. But if the subscription is blocked,
   // the dashboard layout redirects everyone here — so we must NOT bounce them

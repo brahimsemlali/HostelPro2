@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { formatCurrency } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { Plus, X, ShoppingBag, Loader2 } from 'lucide-react'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { cn } from '@/lib/utils'
@@ -35,6 +35,7 @@ interface Props {
 
 export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Props) {
   const t = useT()
+  const loc = usePropertyLocale()
   const [guests, setGuests] = useState<CurrentGuestBooking[]>(initial)
   const [adding, setAdding] = useState<string | null>(null)
   const [customOpen, setCustomOpen] = useState<string | null>(null)
@@ -119,7 +120,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
           </div>
           <div className="bg-white border border-[#E8ECF0] rounded-[16px] p-4 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
             <p className="text-xs text-[#94A3B8] mb-1">{t('extras.totalExtras')}</p>
-            <p className="text-2xl font-black text-[#0F6E56]">{formatCurrency(totalExtrasToday)}</p>
+            <p className="text-2xl font-black text-[#0F6E56]">{loc.money(totalExtrasToday)}</p>
           </div>
         </div>
       )}
@@ -155,7 +156,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
                   </div>
                   {extrasTotal > 0 && (
                     <span className="text-sm font-semibold text-[#0F6E56] bg-[#0F6E56]/8 px-2.5 py-1 rounded-full">
-                      {formatCurrency(extrasTotal)}
+                      {loc.money(extrasTotal)}
                     </span>
                   )}
                 </div>
@@ -170,7 +171,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
                         </span>
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium text-[#0F6E56]">
-                            {formatCurrency(extra.quantity * extra.unit_price)}
+                            {loc.money(extra.quantity * extra.unit_price)}
                           </span>
                           <button
                             onClick={() => deleteExtra(booking.id, extra.id)}
@@ -192,7 +193,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
                       className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-dashed border-[#0F6E56]/40 text-[#0F6E56] hover:bg-[#0F6E56]/5 transition-colors"
                     >
                       <Plus className="w-3 h-3" />
-                      Configurer mon catalogue de suppléments
+                      {t('extras.configureCatalog')}
                     </a>
                   ) : (
                     catalog.map((item) => (
@@ -208,7 +209,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
                       >
                         <span>{item.emoji}</span>
                         {item.name}
-                        <span className="text-[#94A3B8]">· {item.default_price} MAD</span>
+                        <span className="text-[#94A3B8]">· {loc.money(item.default_price)}</span>
                       </button>
                     ))
                   )}
@@ -243,7 +244,7 @@ export function ExtrasClient({ propertyId, currentGuests: initial, catalog }: Pr
                       />
                       <Input
                         type="number"
-                        placeholder={t('extras.priceMad')}
+                        placeholder={`${t('extras.priceMad')} (${loc.currencySymbol})`}
                         value={customForm.unit_price}
                         onChange={(e) => setCustomForm((p) => ({ ...p, unit_price: e.target.value }))}
                         className="text-sm h-9 border-[#E8ECF0] rounded-[10px]"

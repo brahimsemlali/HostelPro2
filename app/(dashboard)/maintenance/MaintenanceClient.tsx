@@ -21,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { formatDateShort } from '@/lib/utils'
 import { MAINTENANCE_PRIORITIES } from '@/lib/constants'
 import type { MaintenanceRequest } from '@/types'
 import { Plus, Wrench, Loader2, CheckCircle2 } from 'lucide-react'
@@ -30,6 +29,7 @@ import { EmptyState } from '@/components/shared/EmptyState'
 import { useSession } from '@/app/context/SessionContext'
 import { logActivity } from '@/lib/activity'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface MaintenanceWithJoins extends Omit<MaintenanceRequest, 'room' | 'bed'> {
   room?: { name: string } | null
@@ -53,6 +53,7 @@ const priorityColors: Record<string, string> = {
 export function MaintenanceClient({ propertyId, requests, rooms, beds }: Props) {
   const router = useRouter()
   const t = useT()
+  const loc = usePropertyLocale()
   const session = useSession()
 
   const columns = [
@@ -191,8 +192,8 @@ export function MaintenanceClient({ propertyId, requests, rooms, beds }: Props) 
                   <Select value={form.priority} onValueChange={(v) => setForm(p => ({ ...p, priority: v ?? 'normal' }))}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {Object.entries(MAINTENANCE_PRIORITIES).map(([k, v]) => (
-                        <SelectItem key={k} value={k}>{v}</SelectItem>
+                      {Object.keys(MAINTENANCE_PRIORITIES).map((k) => (
+                        <SelectItem key={k} value={k}>{t(`maintenance.priority.${k}`)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -255,7 +256,7 @@ export function MaintenanceClient({ propertyId, requests, rooms, beds }: Props) 
                     <div className="flex items-start justify-between gap-2 mb-2">
                       <p className="text-sm font-medium leading-snug text-[#0A1F1C]">{req.title}</p>
                       <span className={cn('text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex-shrink-0', priorityColors[req.priority])}>
-                        {MAINTENANCE_PRIORITIES[req.priority]}
+                        {MAINTENANCE_PRIORITIES[req.priority] ? t(`maintenance.priority.${req.priority}`) : req.priority}
                       </span>
                     </div>
                     {(req.room || req.bed) && (
@@ -266,7 +267,7 @@ export function MaintenanceClient({ propertyId, requests, rooms, beds }: Props) 
                     {req.assigned_to && (
                       <p className="text-xs text-[#94A3B8] mb-1">{t('maintenance.assignedTo')}: {req.assigned_to}</p>
                     )}
-                    <p className="text-xs text-[#94A3B8] mb-2">{formatDateShort(req.created_at)}</p>
+                    <p className="text-xs text-[#94A3B8] mb-2">{loc.formatDateShort(req.created_at)}</p>
                     <div className="flex gap-1.5">
                       {key !== 'in_progress' && key !== 'resolved' && (
                         <Button size="sm" variant="outline" className="h-7 text-xs flex-1 border-[#E8ECF0]" onClick={() => handleStatusChange(req.id, 'in_progress')}>

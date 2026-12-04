@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import type { StaffRole } from '@/types'
 import { sanitizeSearchTerm } from '@/lib/utils'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 interface GuestHit {
   id: string
@@ -52,6 +53,7 @@ function guestOf(b: BookingHit): { first_name: string; last_name: string } | nul
 export function CommandPalette() {
   const router = useRouter()
   const t = useT()
+  const pl = usePropertyLocale()
   const session = useSession()
   const canCheckIn = useCanDo('check_in_guests')
   const open = useAppStore((s) => s.commandOpen)
@@ -209,9 +211,9 @@ export function CommandPalette() {
                     <CalendarRange className="text-blue-500" />
                     <span className="font-medium">{g ? `${g.first_name} ${g.last_name}` : '—'}</span>
                     <span className="ml-auto text-xs text-muted-foreground">
-                      {new Date(b.check_in_date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}
+                      {pl.formatISO(b.check_in_date.slice(0, 10), { day: '2-digit', month: '2-digit' })}
                       {' → '}
-                      {new Date(b.check_out_date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}
+                      {pl.formatISO(b.check_out_date.slice(0, 10), { day: '2-digit', month: '2-digit' })}
                       {' · '}
                       {t(`bookings.status.${b.status}`)}
                     </span>

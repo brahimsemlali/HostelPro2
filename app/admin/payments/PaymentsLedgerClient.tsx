@@ -7,7 +7,7 @@ import { fr } from 'date-fns/locale'
 import { Download, Wallet } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { dateOfInstant } from '@/lib/dates'
+import { dateOfInstant, PLATFORM_TZ } from '@/lib/dates'
 import { PAYMENT_METHODS, downloadCsv, formatMAD, methodLabel } from '../admin-ui'
 
 type Row = {
@@ -24,12 +24,12 @@ type Row = {
 }
 
 export function PaymentsLedgerClient({ rows, migrationMissing }: { rows: Row[]; migrationMissing: boolean }) {
-  const months = Array.from(new Set(rows.map((r) => dateOfInstant(r.paid_at).slice(0, 7))))
+  const months = Array.from(new Set(rows.map((r) => dateOfInstant(r.paid_at, PLATFORM_TZ).slice(0, 7))))
   const [month, setMonth] = useState<string>('all')
   const [method, setMethod] = useState<string>('all')
 
   const shown = rows.filter((r) =>
-    (month === 'all' || dateOfInstant(r.paid_at).startsWith(month)) &&
+    (month === 'all' || dateOfInstant(r.paid_at, PLATFORM_TZ).startsWith(month)) &&
     (method === 'all' || r.method === method))
   const total = shown.reduce((s, r) => s + r.amount, 0)
   const byMethod = PAYMENT_METHODS.map((m) => ({ ...m, total: shown.filter((r) => r.method === m.id).reduce((s, r) => s + r.amount, 0) }))
@@ -63,7 +63,7 @@ export function PaymentsLedgerClient({ rows, migrationMissing }: { rows: Row[]; 
             onClick={() => downloadCsv(
               `encaissements-${month}-${new Date().toISOString().slice(0, 10)}.csv`,
               ['Date', 'Établissement', 'Montant (MAD)', 'Mode', 'Mois', 'Référence', 'Note', 'Enregistré par'],
-              shown.map((r) => [dateOfInstant(r.paid_at), r.property_name, r.amount, methodLabel(r.method), r.months, r.reference, r.note, r.recorded_by]),
+              shown.map((r) => [dateOfInstant(r.paid_at, PLATFORM_TZ), r.property_name, r.amount, methodLabel(r.method), r.months, r.reference, r.note, r.recorded_by]),
             )}
           >
             <Download className="w-4 h-4" /> CSV (comptable)

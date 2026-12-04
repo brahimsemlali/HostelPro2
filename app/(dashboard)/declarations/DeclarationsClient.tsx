@@ -12,14 +12,16 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { addDaysISO, dateOfInstant, diffDaysISO, rangeUTC, todayISO } from '@/lib/dates'
+import { addDaysISO, dateOfInstant, diffDaysISO, rangeUTC } from '@/lib/dates'
 import { downloadBlob, downloadCsv } from '@/lib/csv'
-import { formatAmount, INVOICE_COLUMNS, type Invoice, type PropertyLegal } from '@/lib/invoicing'
+import { INVOICE_COLUMNS, type Invoice, type PropertyLegal } from '@/lib/invoicing'
 import {
   buildAccountingPackFiles, computeStayStats, isResident, monthRange, statsToCsv, touristTaxDue,
   type PackExpense, type PackPayment, type StayRow, type StayStats,
 } from '@/lib/declarations'
-import { monthLabel, type DeclarationProperty, type RegisterRow } from '@/lib/pdf/declarations'
+import { type DeclarationProperty, type RegisterRow } from '@/lib/pdf/declarations'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale, type PropertyLocaleApi } from '@/app/context/PropertyLocaleContext'
 import type { Booking, Guest } from '@/types'
 
 type Props = {
@@ -31,17 +33,17 @@ type Props = {
 
 type Tab = 'tax' | 'stats' | 'register' | 'pack'
 
-const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
-  { id: 'tax', label: 'Taxe de séjour', icon: Landmark },
-  { id: 'stats', label: 'Statistiques', icon: Globe2 },
-  { id: 'register', label: 'Registre de police', icon: BookUser },
-  { id: 'pack', label: 'Pack comptable', icon: Package },
+const TABS: { id: Tab; labelKey: string; icon: React.ElementType }[] = [
+  { id: 'tax', labelKey: 'decl.tab.tax', icon: Landmark },
+  { id: 'stats', labelKey: 'decl.tab.stats', icon: Globe2 },
+  { id: 'register', labelKey: 'decl.tab.register', icon: BookUser },
+  { id: 'pack', labelKey: 'decl.tab.pack', icon: Package },
 ]
 
 const MAX_REGISTER_DAYS = 92
 const card = 'bg-white border border-[#E8ECF0] rounded-[16px] shadow-[0_1px_4px_rgba(0,0,0,0.04)]'
-const mad = (n: number) => `${formatAmount(n)} MAD`
-const frDate = (iso: string) => iso.split('-').reverse().join('/')
+const shortDate = (loc: PropertyLocaleApi, iso: string) => loc.formatISO(iso, { day: '2-digit', month: '2-digit', year: 'numeric' })
+const monthText = (loc: PropertyLocaleApi, month: string) => loc.formatISO(`${month}-01`, { month: 'long', year: 'numeric' })
 
 function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)
@@ -54,17 +56,19 @@ function one<T>(v: T | T[] | null | undefined): T | null {
   return Array.isArray(v) ? (v[0] ?? null) : (v ?? null)
 }
 
-async function savePdf(build: () => Promise<{ save: (name: string) => void }>, name: string) {
+async function savePdf(build: () => Promise<{ save: (name: string) => void }>, name: string, errorText: string) {
   try {
     const doc = await build()
     doc.save(name)
   } catch {
-    toast.error('Impossible de générer le PDF')
+    toast.error(errorText)
   }
 }
 
 export function DeclarationsClient({ property, legal, invoicingAvailable, isOwner }: Props) {
-  const today = todayISO()
+  const t = useT()
+  const loc = usePropertyLocale()
+  const today = loc.today()
   // Declarations are filed for the month that just ended.
   const [month, setMonth] = useState(() => shiftMonth(today.slice(0, 7), -1))
   const [tab, setTab] = useState<Tab>('tax')
@@ -72,29 +76,30 @@ export function DeclarationsClient({ property, legal, invoicingAvailable, isOwne
   const pdfProperty: DeclarationProperty = {
     name: property.name, city: property.city, address: legal?.legal_address || property.address,
     police_prefecture: property.police_prefecture, legal_name: legal?.legal_name, ice: legal?.ice, if_number: legal?.if_number,
+    timezone: loc.timezone, currency: loc.currency,
   }
 
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto bg-[#F4F6F8] min-h-full hp-page-in">
       <div className="flex gap-2 overflow-x-auto -mx-1 px-1 pb-1">
-        {TABS.map(({ id, label, icon: Icon }) => (
+        {TABS.map(({ id, labelKey, icon: Icon }) => (
           <button key={id} onClick={() => setTab(id)}
             className={cn(
               'flex items-center gap-2 px-3.5 py-2 rounded-[10px] text-sm font-medium whitespace-nowrap transition-colors border',
               tab === id ? 'bg-[#0F6E56] text-white border-[#0F6E56]' : 'bg-white text-[#475569] border-[#E8ECF0] hover:border-[#0F6E56]/30',
             )}>
-            <Icon className="w-4 h-4" />{label}
+            <Icon className="w-4 h-4" />{t(labelKey)}
           </button>
         ))}
       </div>
 
       {tab !== 'register' && (
         <div className="flex items-center gap-1 bg-white border border-[#E8ECF0] rounded-[12px] p-1 w-fit">
-          <button aria-label="Mois précédent" className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => setMonth((m) => shiftMonth(m, -1))}>
+          <button aria-label={t('invoices.prevMonth')} className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8]" onClick={() => setMonth((m) => shiftMonth(m, -1))}>
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="px-2 text-sm font-medium text-[#0A1F1C] capitalize min-w-[130px] text-center">{monthLabel(month)}</span>
-          <button aria-label="Mois suivant" className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8] disabled:opacity-30"
+          <span className="px-2 text-sm font-medium text-[#0A1F1C] capitalize min-w-[130px] text-center">{monthText(loc, month)}</span>
+          <button aria-label={t('invoices.nextMonth')} className="p-1.5 rounded-[8px] hover:bg-[#F4F6F8] disabled:opacity-30"
             disabled={month >= today.slice(0, 7)} onClick={() => setMonth((m) => shiftMonth(m, 1))}>
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -116,6 +121,9 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
   tab: 'tax' | 'stats'; month: string; today: string; propertyId: string; pdfProperty: DeclarationProperty
   rate: number; invoicingAvailable: boolean; isOwner: boolean
 }) {
+  const t = useT()
+  const loc = usePropertyLocale()
+  const mad = loc.money
   const [stats, setStats] = useState<StayStats | null>(null)
   const [loading, setLoading] = useState(true)
 
@@ -138,12 +146,12 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
       })
       setStats(computeStayStats(rows, month, today))
     } catch {
-      toast.error('Impossible de charger les séjours')
+      toast.error(t('decl.loadStaysError'))
       setStats(null)
     } finally {
       setLoading(false)
     }
-  }, [month, today, propertyId])
+  }, [month, today, propertyId, t])
 
   useEffect(() => { load() }, [load])
 
@@ -154,7 +162,7 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
   const provisional = stats.provisional && (
     <div className="flex gap-2 p-3 rounded-[12px] bg-amber-50 border border-amber-200 text-amber-800 text-sm">
       <Info className="w-4 h-4 mt-0.5 flex-shrink-0" />
-      Mois en cours : chiffres provisoires, nuitées comptées jusqu&apos;au {frDate(stats.countedUntil)} inclus.
+      {t('decl.provisional').replace('{date}', shortDate(loc, stats.countedUntil))}
     </div>
   )
   const base = `${tab === 'tax' ? 'taxe-sejour' : 'statistiques'}-${month}`
@@ -167,32 +175,31 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
           <div className="flex gap-2 p-3 rounded-[12px] bg-amber-50 border border-amber-200 text-amber-800 text-sm">
             <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
             <span>
-              {!invoicingAvailable ? 'Le taux n’est pas encore configurable (migration 034).' : 'Aucun taux de taxe de séjour enregistré.'}{' '}
+              {!invoicingAvailable ? t('decl.rateUnavailable') : t('decl.noRate')}{' '}
               {isOwner && invoicingAvailable
-                ? <Link href="/settings/invoicing" className="font-medium underline">Renseigner le taux par nuitée</Link>
-                : 'Les nuitées ci-dessous restent exactes.'}
+                ? <Link href="/settings/invoicing" className="font-medium underline">{t('decl.setRate')}</Link>
+                : t('decl.nightsStillExact')}
             </span>
           </div>
         )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Kpi label="Nuitées" value={String(stats.nights)} sub={`${stats.arrivals} arrivée(s)`} />
-          <Kpi label="Taux" value={rate > 0 ? mad(rate) : '-'} sub="par personne et par nuit" />
-          <Kpi label="Montant à déclarer" value={rate > 0 ? mad(due) : '-'} sub={monthLabel(month)} highlight />
+          <Kpi label={t('decl.nights')} value={String(stats.nights)} sub={t('decl.arrivalsCount').replace('{n}', String(stats.arrivals))} />
+          <Kpi label={t('decl.rate')} value={rate > 0 ? mad(rate) : '-'} sub={t('decl.perPersonNight')} />
+          <Kpi label={t('decl.amountToDeclare')} value={rate > 0 ? mad(due) : '-'} sub={monthText(loc, month)} highlight />
         </div>
         <div className={cn(card, 'divide-y divide-[#E8ECF0]')}>
-          <Row label="Résidents (Maroc)" a={stats.residents.arrivals} n={stats.residents.nights} amount={rate > 0 ? mad(touristTaxDue(stats.residents.nights, rate)) : '-'} />
-          <Row label="Non-résidents" a={stats.nonResidents.arrivals} n={stats.nonResidents.nights} amount={rate > 0 ? mad(touristTaxDue(stats.nonResidents.nights, rate)) : '-'} />
+          <Row label={t('decl.residents')} a={stats.residents.arrivals} n={stats.residents.nights} amount={rate > 0 ? mad(touristTaxDue(stats.residents.nights, rate)) : '-'} />
+          <Row label={t('decl.nonResidents')} a={stats.nonResidents.arrivals} n={stats.nonResidents.nights} amount={rate > 0 ? mad(touristTaxDue(stats.nonResidents.nights, rate)) : '-'} />
         </div>
         <p className="text-xs text-[#94A3B8]">
-          Nuitée = une personne pour une nuit, comptée dans le mois où elle tombe. Résident = pays de résidence Maroc (à défaut : nationalité marocaine).
-          Vérifiez les exonérations (mineurs…) auprès de votre commune.
+          {t('decl.taxFootnote')}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button className="bg-[#0F6E56] hover:bg-[#0c5a46]" disabled={rate <= 0}
-            onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildTouristTaxPdf(stats, rate, pdfProperty), `${base}.pdf`)}>
-            <FileText className="w-4 h-4 mr-1.5" />Récapitulatif PDF
+            onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildTouristTaxPdf(stats, rate, pdfProperty), `${base}.pdf`, t('checkin.pdfError'))}>
+            <FileText className="w-4 h-4 mr-1.5" />{t('decl.summaryPdf')}
           </Button>
-          <Button variant="outline" onClick={() => downloadCsv(statsToCsv(stats, rate > 0 ? rate : null), `${base}.csv`)}>
+          <Button variant="outline" onClick={() => downloadCsv(statsToCsv(stats, rate > 0 ? rate : null, loc.currency), `${base}.csv`)}>
             <FileSpreadsheet className="w-4 h-4 mr-1.5" />CSV
           </Button>
         </div>
@@ -204,22 +211,22 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
     <div className="space-y-4">
       {provisional}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi label="Arrivées" value={String(stats.arrivals)} sub="clients arrivés dans le mois" />
-        <Kpi label="Nuitées" value={String(stats.nights)} sub="personnes × nuits" />
-        <Kpi label="Résidents" value={String(stats.residents.nights)} sub={`${stats.residents.arrivals} arrivée(s)`} />
-        <Kpi label="Non-résidents" value={String(stats.nonResidents.nights)} sub={`${stats.nonResidents.arrivals} arrivée(s)`} />
+        <Kpi label={t('decl.arrivals')} value={String(stats.arrivals)} sub={t('decl.arrivalsSub')} />
+        <Kpi label={t('decl.nights')} value={String(stats.nights)} sub={t('decl.nightsSub')} />
+        <Kpi label={t('decl.residentsShort')} value={String(stats.residents.nights)} sub={t('decl.arrivalsCount').replace('{n}', String(stats.residents.arrivals))} />
+        <Kpi label={t('decl.nonResidents')} value={String(stats.nonResidents.nights)} sub={t('decl.arrivalsCount').replace('{n}', String(stats.nonResidents.arrivals))} />
       </div>
       <div className={card}>
         {stats.byNationality.length === 0 ? (
-          <Empty icon={Globe2} title={`Aucun séjour en ${monthLabel(month)}`} text="Les statistiques se basent sur les clients enregistrés (check-in effectué)." />
+          <Empty icon={Globe2} title={t('decl.noStays').replace('{month}', monthText(loc, month))} text={t('decl.noStaysHint')} />
         ) : (
           <div className="divide-y divide-[#E8ECF0]">
             <div className="grid grid-cols-[1fr_80px_80px] gap-2 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-widest text-[#94A3B8]">
-              <span>Nationalité</span><span className="text-right">Arrivées</span><span className="text-right">Nuitées</span>
+              <span>{t('decl.nationality')}</span><span className="text-right">{t('decl.arrivals')}</span><span className="text-right">{t('decl.nights')}</span>
             </div>
             {stats.byNationality.map((n) => (
               <div key={n.nationality} className="grid grid-cols-[1fr_80px_80px] gap-2 px-4 py-2.5 text-sm">
-                <span className={cn('truncate', n.nationality === 'Non renseignée' ? 'text-[#94A3B8] italic' : 'text-[#0A1F1C]')}>{n.nationality}</span>
+                <span className={cn('truncate', n.nationality === 'Non renseignée' ? 'text-[#94A3B8] italic' : 'text-[#0A1F1C]')}>{n.nationality === 'Non renseignée' ? t('decl.notProvided') : n.nationality}</span>
                 <span className="text-right tabular-nums text-[#475569]">{n.arrivals}</span>
                 <span className="text-right tabular-nums font-medium">{n.nights}</span>
               </div>
@@ -229,10 +236,10 @@ function StaysPanel({ tab, month, today, propertyId, pdfProperty, rate, invoicin
       </div>
       <div className="flex flex-wrap gap-2">
         <Button className="bg-[#0F6E56] hover:bg-[#0c5a46]" disabled={stats.byNationality.length === 0}
-          onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildTourismStatsPdf(stats, pdfProperty), `${base}.pdf`)}>
-          <FileText className="w-4 h-4 mr-1.5" />Récapitulatif PDF
+          onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildTourismStatsPdf(stats, pdfProperty), `${base}.pdf`, t('checkin.pdfError'))}>
+          <FileText className="w-4 h-4 mr-1.5" />{t('decl.summaryPdf')}
         </Button>
-        <Button variant="outline" disabled={stats.byNationality.length === 0} onClick={() => downloadCsv(statsToCsv(stats, null), `${base}.csv`)}>
+        <Button variant="outline" disabled={stats.byNationality.length === 0} onClick={() => downloadCsv(statsToCsv(stats, null, loc.currency), `${base}.csv`)}>
           <FileSpreadsheet className="w-4 h-4 mr-1.5" />CSV
         </Button>
       </div>
@@ -248,6 +255,8 @@ type RegisterBooking = {
 }
 
 function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string; pdfProperty: DeclarationProperty; today: string }) {
+  const t = useT()
+  const loc = usePropertyLocale()
   const [from, setFrom] = useState(() => `${today.slice(0, 7)}-01`)
   const [to, setTo] = useState(today)
   const [foreignOnly, setForeignOnly] = useState(false)
@@ -255,7 +264,7 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
   const [loading, setLoading] = useState(false)
 
   const span = diffDaysISO(from, to)
-  const rangeError = !from || !to ? 'Choisissez deux dates.' : span < 0 ? 'La date de fin précède la date de début.' : span > MAX_REGISTER_DAYS ? `Période limitée à ${MAX_REGISTER_DAYS} jours.` : null
+  const rangeError = !from || !to ? t('decl.pickTwoDates') : span < 0 ? t('decl.endBeforeStart') : span > MAX_REGISTER_DAYS ? t('decl.maxDays').replace('{n}', String(MAX_REGISTER_DAYS)) : null
 
   const load = useCallback(async () => {
     if (rangeError) return
@@ -280,11 +289,11 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
       })
       setRows(list)
     } catch {
-      toast.error('Impossible de charger les voyageurs')
+      toast.error(t('decl.loadGuestsError'))
     } finally {
       setLoading(false)
     }
-  }, [from, to, propertyId, rangeError])
+  }, [from, to, propertyId, rangeError, t])
 
   useEffect(() => { load() }, [load])
 
@@ -304,15 +313,15 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
   return (
     <div className="space-y-4">
       <div className={cn(card, 'p-4 flex flex-wrap items-end gap-3')}>
-        <div className="space-y-1"><Label className="text-xs">Arrivées du</Label>
+        <div className="space-y-1"><Label className="text-xs">{t('decl.arrivalsFrom')}</Label>
           <Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-10 w-[160px]" /></div>
-        <div className="space-y-1"><Label className="text-xs">au</Label>
+        <div className="space-y-1"><Label className="text-xs">{t('decl.arrivalsTo')}</Label>
           <Input type="date" value={to} min={from} max={addDaysISO(today, 1)} onChange={(e) => setTo(e.target.value)} className="h-10 w-[160px]" /></div>
         <div className="flex rounded-[10px] border border-[#E8ECF0] p-0.5 h-10">
           {([false, true] as const).map((v) => (
             <button key={String(v)} onClick={() => setForeignOnly(v)}
               className={cn('px-3 rounded-[8px] text-sm', foreignOnly === v ? 'bg-[#0F6E56] text-white' : 'text-[#475569]')}>
-              {v ? 'Étrangers' : 'Tous'}
+              {v ? t('decl.foreigners') : t('decl.all')}
             </button>
           ))}
         </div>
@@ -325,23 +334,23 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
           {incomplete > 0 && (
             <div className="flex gap-2 p-3 rounded-[12px] bg-amber-50 border border-amber-200 text-amber-800 text-sm">
               <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              {incomplete} fiche(s) incomplète(s) : document, date de naissance ou nationalité manquant. Complétez-les depuis la fiche client.
+              {t('decl.incomplete').replace('{n}', String(incomplete))}
             </div>
           )}
           <div className={card}>
             {visible.length === 0 ? (
-              <Empty icon={BookUser} title="Aucun voyageur sur cette période" text="Le registre liste les clients dont le check-in a été effectué." />
+              <Empty icon={BookUser} title={t('decl.noGuests')} text={t('decl.noGuestsHint')} />
             ) : (
               <div className="divide-y divide-[#E8ECF0] max-h-[420px] overflow-y-auto">
                 {visible.map((r) => (
                   <Link key={r.booking.id} href={`/guests/${r.guest.id}`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-[#F8FAFC]">
-                    <span className="text-xs tabular-nums text-[#94A3B8] w-[78px]">{frDate(r.booking.check_in_date)}</span>
+                    <span className="text-xs tabular-nums text-[#94A3B8] w-[78px]">{shortDate(loc, r.booking.check_in_date)}</span>
                     <span className="flex-1 min-w-0 text-sm truncate">
                       <span className="font-medium">{(r.guest.last_name ?? '').toUpperCase()}</span> {r.guest.first_name}
                     </span>
                     <span className="hidden sm:block text-xs text-[#475569] w-[110px] truncate">{r.guest.nationality ?? '-'}</span>
                     <span className={cn('text-xs w-[110px] truncate text-right', r.guest.document_number ? 'text-[#475569]' : 'text-amber-600')}>
-                      {r.guest.document_number ?? 'document manquant'}
+                      {r.guest.document_number ?? t('decl.documentMissing')}
                     </span>
                   </Link>
                 ))}
@@ -350,20 +359,21 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
           </div>
           <div className="flex flex-wrap gap-2">
             <Button className="bg-[#0F6E56] hover:bg-[#0c5a46]" disabled={visible.length === 0}
-              onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildPoliceRegisterPdf(registerRows, pdfProperty, from, to, foreignOnly), `registre-voyageurs-${suffix}.pdf`)}>
-              <FileText className="w-4 h-4 mr-1.5" />Registre PDF ({visible.length})
+              onClick={() => savePdf(async () => (await import('@/lib/pdf/declarations')).buildPoliceRegisterPdf(registerRows, pdfProperty, from, to, foreignOnly), `registre-voyageurs-${suffix}.pdf`, t('checkin.pdfError'))}>
+              <FileText className="w-4 h-4 mr-1.5" />{t('decl.registerPdf')} ({visible.length})
             </Button>
             <Button variant="outline" disabled={visible.length === 0} onClick={async () => {
               try {
                 const { generateBatchFiches } = await import('@/lib/pdf/fiche-police')
                 await generateBatchFiches(visible.map((r) => ({ guest: r.guest, booking: r.booking as unknown as Booking })), {
                   name: pdfProperty.name, city: pdfProperty.city ?? '', police_prefecture: pdfProperty.police_prefecture ?? null,
+                  timezone: loc.timezone,
                 })
               } catch {
-                toast.error('Impossible de générer les fiches')
+                toast.error(t('checkin.pdfError'))
               }
             }}>
-              <Download className="w-4 h-4 mr-1.5" />Fiches individuelles
+              <Download className="w-4 h-4 mr-1.5" />{t('decl.individualFiches')}
             </Button>
           </div>
         </>
@@ -376,16 +386,18 @@ function RegisterPanel({ propertyId, pdfProperty, today }: { propertyId: string;
 function PackPanel({ month, propertyId, propertyName, invoicingAvailable }: {
   month: string; propertyId: string; propertyName: string; invoicingAvailable: boolean
 }) {
+  const t = useT()
+  const loc = usePropertyLocale()
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<string | null>(null)
 
   async function build() {
     setBusy(true)
-    setProgress('Chargement des données…')
+    setProgress(t('decl.pack.loading'))
     try {
       const supabase = createClient()
       const { start, end } = monthRange(month)
-      const pay = rangeUTC(start, addDaysISO(end, -1))
+      const pay = rangeUTC(start, addDaysISO(end, -1), loc.timezone)
       const [invRes, payRes, expRes] = await Promise.all([
         invoicingAvailable
           ? supabase.from('invoices').select(INVOICE_COLUMNS).eq('property_id', propertyId).gte('issue_date', start).lt('issue_date', end).limit(2000)
@@ -397,10 +409,10 @@ function PackPanel({ month, propertyId, propertyName, invoicingAvailable }: {
       ])
       if (payRes.error) throw payRes.error
       if (expRes.error) throw expRes.error
-      if (invRes.error) toast.warning('Factures non incluses (facturation non activée).')
+      if (invRes.error) toast.warning(t('decl.pack.noInvoices'))
 
       const invoices = (invRes.error ? [] : (invRes.data ?? [])) as unknown as Invoice[]
-      if (invoices.length >= 2000) toast.warning('Plus de 2000 factures : seules les 2000 premières sont incluses.')
+      if (invoices.length >= 2000) toast.warning(t('decl.pack.tooMany'))
 
       const payments: PackPayment[] = (payRes.data ?? []).map((p) => {
         const g = one(p.guest as { first_name: string; last_name: string } | { first_name: string; last_name: string }[] | null)
@@ -411,18 +423,18 @@ function PackPanel({ month, propertyId, propertyName, invoicingAvailable }: {
       const { buildFacturePdf } = await import('@/lib/pdf/facture')
       const files = await buildAccountingPackFiles({
         month, propertyName, invoices, payments, expenses,
-        dateOf: (iso) => dateOfInstant(iso),
-        invoicePdf: async (inv) => (await buildFacturePdf(inv)).output('arraybuffer'),
-        onProgress: (d, t) => setProgress(`Factures PDF : ${d} / ${t}`),
+        dateOf: (iso) => dateOfInstant(iso, loc.timezone),
+        invoicePdf: async (inv) => (await buildFacturePdf(inv, loc.currency)).output('arraybuffer'),
+        onProgress: (d, total) => setProgress(t('decl.pack.progress').replace('{done}', String(d)).replace('{total}', String(total))),
       })
-      setProgress('Compression…')
+      setProgress(t('decl.pack.compressing'))
       const { zipSync } = await import('fflate')
       const zip = zipSync(files, { level: 6 })
       const slug = propertyName.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
       downloadBlob(new Blob([zip as BlobPart], { type: 'application/zip' }), `pack-comptable-${slug || 'hostel'}-${month}.zip`)
-      toast.success(`Pack ${monthLabel(month)} téléchargé : ${invoices.length} facture(s), ${payments.length} encaissement(s), ${expenses.length} dépense(s)`)
+      toast.success(t('decl.pack.done').replace('{month}', monthText(loc, month)).replace('{invoices}', String(invoices.length)).replace('{payments}', String(payments.length)).replace('{expenses}', String(expenses.length)))
     } catch {
-      toast.error('Impossible de préparer le pack comptable')
+      toast.error(t('decl.pack.error'))
     } finally {
       setBusy(false)
       setProgress(null)
@@ -430,18 +442,18 @@ function PackPanel({ month, propertyId, propertyName, invoicingAvailable }: {
   }
 
   const items = [
-    ['synthese.csv', 'Facturé (HT, TVA, TTC), encaissé par mode, dépenses par catégorie, résultat de trésorerie'],
-    ['journal-ventes.csv', 'Toutes les factures et avoirs du mois, dans l’ordre'],
-    ['encaissements.csv', 'Chaque paiement et remboursement, avec mode et référence'],
-    ['depenses.csv', 'Les dépenses saisies dans l’app'],
-    ['factures/', 'Le PDF de chaque facture et avoir'],
+    ['synthese.csv', t('decl.pack.item.summary')],
+    ['journal-ventes.csv', t('decl.pack.item.journal')],
+    ['encaissements.csv', t('decl.pack.item.payments')],
+    ['depenses.csv', t('decl.pack.item.expenses')],
+    ['factures/', t('decl.pack.item.invoices')],
   ]
 
   return (
     <div className="space-y-4">
       <div className={cn(card, 'p-5')}>
-        <p className="text-[15px] font-semibold text-[#0A1F1C]">Tout ce que votre comptable demande, en un fichier</p>
-        <p className="text-sm text-[#94A3B8] mt-1 mb-4">Un ZIP pour {monthLabel(month)}, à envoyer par e-mail ou WhatsApp.</p>
+        <p className="text-[15px] font-semibold text-[#0A1F1C]">{t('decl.pack.title')}</p>
+        <p className="text-sm text-[#94A3B8] mt-1 mb-4">{t('decl.pack.subtitle').replace('{month}', monthText(loc, month))}</p>
         <ul className="space-y-2 mb-5">
           {items.map(([f, d]) => (
             <li key={f} className="flex gap-3 text-sm">
@@ -451,11 +463,11 @@ function PackPanel({ month, propertyId, propertyName, invoicingAvailable }: {
           ))}
         </ul>
         {!invoicingAvailable && (
-          <p className="text-xs text-amber-700 mb-3">La facturation n&apos;est pas encore activée : le pack contiendra les encaissements et les dépenses uniquement.</p>
+          <p className="text-xs text-amber-700 mb-3">{t('decl.pack.noInvoicing')}</p>
         )}
         <Button className="bg-[#0F6E56] hover:bg-[#0c5a46]" onClick={build} disabled={busy}>
           {busy ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <Package className="w-4 h-4 mr-1.5" />}
-          {busy ? progress : 'Télécharger le pack (.zip)'}
+          {busy ? progress : t('decl.pack.download')}
         </Button>
       </div>
     </div>
@@ -474,11 +486,12 @@ function Kpi({ label, value, sub, highlight }: { label: string; value: string; s
 }
 
 function Row({ label, a, n, amount }: { label: string; a: number; n: number; amount: string }) {
+  const t = useT()
   return (
     <div className="flex items-center gap-3 px-4 py-3 text-sm">
       <span className="flex-1 text-[#0A1F1C]">{label}</span>
-      <span className="hidden sm:block text-[#94A3B8] text-xs w-[90px] text-right">{a} arrivée(s)</span>
-      <span className="tabular-nums w-[80px] text-right">{n} nuitées</span>
+      <span className="hidden sm:block text-[#94A3B8] text-xs w-[90px] text-right">{t('decl.arrivalsCount').replace('{n}', String(a))}</span>
+      <span className="tabular-nums w-[80px] text-right">{t('decl.nightsCount').replace('{n}', String(n))}</span>
       <span className="tabular-nums w-[110px] text-right font-medium">{amount}</span>
     </div>
   )

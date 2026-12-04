@@ -6,8 +6,8 @@ import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { formatDateShort, formatCurrency } from '@/lib/utils'
-import { BOOKING_SOURCES } from '@/lib/constants'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { sourceLabel } from '@/components/bookings/source-label'
 import { CalendarCheck, Search, X } from 'lucide-react'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { cn } from '@/lib/utils'
@@ -56,6 +56,8 @@ const statusColors: Record<string, string> = {
 export function BookingsClient({ bookings, page, totalPages, totalCount }: Props) {
   const router = useRouter()
   const t = useT()
+  const pl = usePropertyLocale()
+  const shortISO = (iso: string) => pl.formatISO(iso.slice(0, 10), { day: '2-digit', month: '2-digit', year: 'numeric' })
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('all')
 
@@ -199,7 +201,7 @@ export function BookingsClient({ bookings, page, totalPages, totalCount }: Props
                         : t('bookings.unknownGuest')}
                     </p>
                     <p className="text-xs text-[#94A3B8] mt-0.5">
-                      {formatDateShort(b.check_in_date)} → {formatDateShort(b.check_out_date)}
+                      {shortISO(b.check_in_date)} → {shortISO(b.check_out_date)}
                       {b.bed ? ` · ${b.bed.room?.name} ${b.bed.name}` : ''}
                     </p>
                   </div>
@@ -211,9 +213,9 @@ export function BookingsClient({ bookings, page, totalPages, totalCount }: Props
                     {statusLabels[b.status] ?? b.status}
                   </span>
                   <span className="text-xs text-[#94A3B8] bg-[#F4F6F8] px-2.5 py-0.5 rounded-full">
-                    {BOOKING_SOURCES[b.source] ?? b.source}
+                    {sourceLabel(b.source, t)}
                   </span>
-                  <span className="text-sm font-semibold text-[#0A1F1C]">{formatCurrency(b.total_price)}</span>
+                  <span className="text-sm font-semibold text-[#0A1F1C]">{pl.money(b.total_price)}</span>
                 </div>
               </div>
             </Link>

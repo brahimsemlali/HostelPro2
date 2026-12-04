@@ -11,8 +11,10 @@ import Link from 'next/link'
 import type { Property } from '@/types'
 import { Loader2, BedDouble, Users, Plug, TrendingUp, Globe, ShoppingBag, FileText } from 'lucide-react'
 import { useLang, useT } from '@/app/context/LanguageContext'
-import { cn } from '@/lib/utils'
 import type { Lang } from '@/lib/i18n'
+import { normalizeLocale, type PropertyLocale } from '@/lib/locale'
+import { savePropertyLocale } from '@/lib/property-locale-save'
+import { LanguagePicker, RegionFields } from '@/components/shared/LocalePickers'
 
 export function SettingsClient({ property }: { property: Property }) {
   const router = useRouter()
@@ -20,6 +22,13 @@ export function SettingsClient({ property }: { property: Property }) {
   const { lang, setLang } = useLang()
   const [loading, setLoading] = useState(false)
   const [langLoading, setLangLoading] = useState(false)
+  const initialLocale = normalizeLocale(property)
+  const [locale, setLocale] = useState<PropertyLocale>(initialLocale)
+  const [localeSaving, setLocaleSaving] = useState(false)
+  const localeDirty =
+    locale.country !== initialLocale.country ||
+    locale.currency !== initialLocale.currency ||
+    locale.timezone !== initialLocale.timezone
   const [form, setForm] = useState({
     name: property.name,
     address: property.address ?? '',
@@ -69,6 +78,26 @@ export function SettingsClient({ property }: { property: Property }) {
     }
   }
 
+  // Saved apart from the main form: before migration 040 the timezone /
+  // country columns don't exist, and they must not break the property save.
+  async function handleLocaleSave() {
+    setLocaleSaving(true)
+    try {
+      const supabase = createClient()
+      const result = await savePropertyLocale(supabase, { column: 'id', value: property.id }, locale)
+      if (result === 'error') {
+        toast.error(t('common.error'))
+        return
+      }
+      if (result === 'currency_only') toast.warning(t('settings.locale.currencyOnly'))
+      else toast.success(t('settings.locale.saved'))
+      // The session (server) carries currency / zone: refresh so every screen uses them.
+      router.refresh()
+    } finally {
+      setLocaleSaving(false)
+    }
+  }
+
   const field = (key: keyof typeof form, label: string, type = 'text') => (
     <div className="space-y-1.5">
       <Label className="text-[13px] font-medium text-[#475569]">{label}</Label>
@@ -80,11 +109,6 @@ export function SettingsClient({ property }: { property: Property }) {
       />
     </div>
   )
-
-  const langOptions: { value: Lang; label: string; flag: string }[] = [
-    { value: 'fr', label: 'Français', flag: '🇫🇷' },
-    { value: 'en', label: 'English',  flag: '🇬🇧' },
-  ]
 
   return (
     <div className="p-6 space-y-5 max-w-2xl mx-auto bg-[#F4F6F8] min-h-full hp-page-in">
@@ -119,31 +143,35 @@ export function SettingsClient({ property }: { property: Property }) {
         </div>
       </div>
 
-      {/* Language */}
+      {/* Region & currency + language */}
       <div className="bg-white border border-[#E8ECF0] rounded-[16px] p-6 shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
         <div className="flex items-center gap-2 mb-1">
           <Globe className="w-4 h-4 text-[#0F6E56]" />
-          <p className="text-[15px] font-semibold text-[#0A1F1C]">{t('lang.title')}</p>
+          <p className="text-[15px] font-semibold text-[#0A1F1C]">{t('settings.locale.title')}</p>
         </div>
-        <p className="text-sm text-[#94A3B8] mb-4">{t('lang.subtitle')}</p>
-        <div className="flex gap-3">
-          {langOptions.map(({ value, label, flag }) => (
-            <button
-              key={value}
-              onClick={() => handleLangSave(value)}
-              disabled={langLoading}
-              className={cn(
-                'flex items-center gap-2.5 px-4 py-2.5 rounded-[10px] border-2 transition-all duration-200 text-sm font-medium',
-                lang === value
-                  ? 'border-[#0F6E56] bg-[#0F6E56]/5 text-[#0F6E56]'
-                  : 'border-[#E8ECF0] text-[#475569] hover:border-[#0F6E56]/30',
-              )}
-            >
-              <span className="text-lg">{flag}</span>
-              {label}
-              {langLoading && lang === value && <Loader2 className="w-3.5 h-3.5 animate-spin ml-1" />}
-            </button>
-          ))}
+        <p className="text-sm text-[#94A3B8] mb-4">{t('settings.locale.subtitle')}</p>
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <p className="text-[13px] font-medium text-[#475569]">{t('lang.title')}</p>
+              {langLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0F6E56]" />}
+            </div>
+            <LanguagePicker value={lang} onChange={handleLangSave} disabled={langLoading} />
+          </div>
+
+          <RegionFields value={locale} onChange={setLocale} lang={lang} disabled={localeSaving} />
+          {locale.currency !== initialLocale.currency && (
+            <p className="text-[11px] text-amber-600">{t('settings.locale.currencyWarning')}</p>
+          )}
+
+          <Button
+            className="bg-[#0F6E56] hover:bg-[#0c5a46] text-white rounded-[10px] px-5 h-10"
+            onClick={handleLocaleSave}
+            disabled={localeSaving || !localeDirty}
+          >
+            {localeSaving ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+            {t('common.save')}
+          </Button>
         </div>
       </div>
 
@@ -180,8 +208,8 @@ export function SettingsClient({ property }: { property: Property }) {
           <div className="bg-white border border-[#E8ECF0] rounded-[16px] p-5 flex items-center gap-3 hover:border-[#0F6E56]/30 transition-colors cursor-pointer shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
             <ShoppingBag className="w-5 h-5 text-[#0F6E56]" />
             <div>
-              <p className="font-medium text-sm text-[#0A1F1C]">Catalogue suppléments</p>
-              <p className="text-xs text-[#94A3B8]">Vos extras avec vos prix</p>
+              <p className="font-medium text-sm text-[#0A1F1C]">{t('settings.extras.title')}</p>
+              <p className="text-xs text-[#94A3B8]">{t('settings.extras.manage')}</p>
             </div>
           </div>
         </Link>
@@ -189,8 +217,8 @@ export function SettingsClient({ property }: { property: Property }) {
           <div className="bg-white border border-[#E8ECF0] rounded-[16px] p-5 flex items-center gap-3 hover:border-[#0F6E56]/30 transition-colors cursor-pointer shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
             <FileText className="w-5 h-5 text-[#0F6E56]" />
             <div>
-              <p className="font-medium text-sm text-[#0A1F1C]">Facturation</p>
-              <p className="text-xs text-[#94A3B8]">ICE, IF, TVA, taxe de séjour</p>
+              <p className="font-medium text-sm text-[#0A1F1C]">{t('settings.invoicing.title')}</p>
+              <p className="text-xs text-[#94A3B8]">{t('settings.invoicing.manage')}</p>
             </div>
           </div>
         </Link>
@@ -204,6 +232,15 @@ export function SettingsClient({ property }: { property: Property }) {
             <span className="ml-auto text-xs bg-[#003580]/10 text-[#003580] px-2 py-0.5 rounded-full font-medium flex-shrink-0">
               {t('settings.integrations.badge')}
             </span>
+          </div>
+        </Link>
+        <Link href="/settings/channels">
+          <div className="bg-white border border-[#E8ECF0] rounded-[16px] p-5 flex items-center gap-3 hover:border-[#0F6E56]/30 transition-colors cursor-pointer shadow-[0_1px_4px_rgba(0,0,0,0.04)]">
+            <Globe className="w-5 h-5 text-[#0F6E56]" />
+            <div>
+              <p className="font-medium text-sm text-[#0A1F1C]">{t('channels.title')}</p>
+              <p className="text-xs text-[#94A3B8]">{t('channels.settingsHint')}</p>
+            </div>
           </div>
         </Link>
       </div>

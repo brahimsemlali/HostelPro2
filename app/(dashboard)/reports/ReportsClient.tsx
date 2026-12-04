@@ -7,13 +7,14 @@ import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   PieChart, Pie, Cell, Legend,
 } from 'recharts'
-import { formatCurrency } from '@/lib/utils'
 import { FlaskConical, Download, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { addDaysISO, dateOfInstant, diffDaysISO, formatISODate, rangeUTC, todayISO } from '@/lib/dates'
+import { addDaysISO, dateOfInstant, dateSeries, diffDaysISO, formatISODate, rangeUTC, todayISO } from '@/lib/dates'
+import { csvNumber, downloadCsv, toCsv } from '@/lib/csv'
 import { toast } from 'sonner'
 import { netReceived } from '@/lib/money'
 import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -40,9 +41,9 @@ const DATE_RANGE_VALUES = ['7d', '30d', 'month', 'last_month', '90d'] as const
 type RangeKey = (typeof DATE_RANGE_VALUES)[number]
 
 
-function getDateBounds(range: RangeKey): { from: string; to: string; days: number } {
-  // Morocco calendar dates (lib/dates) — no local Date arithmetic.
-  const today = todayISO()
+function getDateBounds(range: RangeKey, tz: string): { from: string; to: string; days: number } {
+  // Property calendar dates (lib/dates) — no local Date arithmetic.
+  const today = todayISO(tz)
   const [y, m] = today.split('-').map(Number)
   const firstOfMonth = `${y}-${String(m).padStart(2, '0')}-01`
   let from: string
@@ -76,19 +77,15 @@ const COLORS = ['#0F6E56', '#5DCAA5', '#f59e0b', '#3b82f6', '#8b5cf6']
 
 // ─── Sample data ──────────────────────────────────────────────────────────────
 
-function buildSampleDailyData() {
+function buildSampleDailyData(tz: string, locale: string) {
   const seed = [420, 560, 380, 700, 840, 980, 760, 450, 620, 530,
                 390, 470, 810, 730, 650, 900, 1050, 880, 590, 460,
                 350, 620, 780, 1120, 990, 840, 710, 480, 540, 660]
-  return Array.from({ length: 30 }, (_, i) => {
-    const d = new Date()
-    d.setDate(d.getDate() - (29 - i))
-    return {
-      day: d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }),
-      revenue: seed[i],
-      cash: Math.round(seed[i] * 0.6),
-    }
-  })
+  return dateSeries(addDaysISO(todayISO(tz), -29), 30).map((iso, i) => ({
+    day: formatISODate(iso, { day: '2-digit', month: '2-digit' }, locale),
+    revenue: seed[i],
+    cash: Math.round(seed[i] * 0.6),
+  }))
 }
 
 const SAMPLE_PIE_DATA = [
@@ -98,16 +95,15 @@ const SAMPLE_PIE_DATA = [
   { name: 'Hostelworld', value: 7200 },
 ]
 const SAMPLE_METHOD_DATA = [
-  { name: 'Espèces', value: 28500 },
-  { name: 'Virement', value: 12400 },
-  { name: 'CMI', value: 6600 },
+  { key: 'cash', value: 28500 },
+  { key: 'virement', value: 12400 },
+  { key: 'cmi', value: 6600 },
 ]
-const SAMPLE_DOW_DATA = [
-  { name: 'Dim', réservations: 12 }, { name: 'Lun', réservations: 8 },
-  { name: 'Mar', réservations: 7 }, { name: 'Mer', réservations: 9 },
-  { name: 'Jeu', réservations: 11 }, { name: 'Ven', réservations: 18 },
-  { name: 'Sam', réservations: 22 },
-]
+// Sunday-first, like Date#getUTCDay().
+const SAMPLE_DOW_COUNTS = [12, 8, 7, 9, 11, 18, 22]
+// 2026-11-29 is a Sunday: the next 7 days give localised weekday names.
+const weekdayLabels = (locale: string) =>
+  dateSeries('2026-11-29', 7).map((iso) => formatISODate(iso, { weekday: 'short' }, locale))
 const SAMPLE_SOURCES = [
   { key: 'direct', count: 24, gross: 14400, net: 14400, commission_rate: 0 },
   { key: 'booking_com', count: 31, gross: 18600, net: 15810, commission_rate: 15 },
@@ -117,33 +113,26 @@ const SAMPLE_SOURCES = [
 
 // ─── CSV export ───────────────────────────────────────────────────────────────
 
-function exportPaymentsCSV(payments: Payment[], from: string, to: string) {
-  const header = 'Date,Montant (MAD),Méthode,Type\n'
-  const rows = payments
-    .map((p) => {
-      const methodLabels: Record<string, string> = {
-        cash: 'Espèces', virement: 'Virement', cmi: 'CMI', wave: 'Wave', other: 'Autre',
-      }
-      const typeLabels: Record<string, string> = {
-        payment: 'Paiement', deposit: 'Acompte', refund: 'Remboursement',
-      }
-      return [
-        p.payment_date.split('T')[0],
-        p.amount.toLocaleString('fr-MA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-        methodLabels[p.method] ?? p.method,
-        typeLabels[p.type] ?? p.type,
-      ].join(',')
-    })
-    .join('\n')
-
-  const csv = header + rows
-  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `paiements_${from}_${to}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
+function exportPaymentsCSV(
+  payments: Payment[], from: string, to: string,
+  opts: { t: (key: string) => string; currency: string; tz: string },
+) {
+  const { t, currency, tz } = opts
+  const typeLabels: Record<string, string> = {
+    payment: t('payments.payment'), deposit: t('payments.type.deposit'), refund: t('payments.type.refund'),
+  }
+  const methods = ['cash', 'virement', 'cmi', 'wave', 'other']
+  const csv = toCsv([
+    [t('common.date'), `${t('payments.amount')} (${currency})`, t('payments.method'), t('common.type')],
+    ...payments.map((p) => [
+      // Calendar day in the property's zone, not the UTC date of the instant.
+      dateOfInstant(p.payment_date, tz),
+      csvNumber(p.amount),
+      methods.includes(p.method) ? t(`payments.${p.method}`) : p.method,
+      typeLabels[p.type] ?? p.type,
+    ]),
+  ])
+  downloadCsv(csv, `paiements_${from}_${to}.csv`)
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
@@ -160,6 +149,10 @@ export function ReportsClient({
   propertyId: string
 }) {
   const t = useT()
+  const loc = usePropertyLocale()
+  const tz = loc.timezone
+  const money = loc.money
+  const oneDecimal = new Intl.NumberFormat(loc.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
   const sourceLabels: Record<string, string> = {
     direct: t('reports.source.direct'),
@@ -193,7 +186,7 @@ export function ReportsClient({
   const requestSeq = useRef(0)
   const fetchRange = useCallback(
     async (range: RangeKey) => {
-      const { from, to } = getDateBounds(range)
+      const { from, to } = getDateBounds(range, tz)
       const seq = ++requestSeq.current
       setLoading(true)
       try {
@@ -203,8 +196,8 @@ export function ReportsClient({
             .select('amount, method, payment_date, type')
             .eq('property_id', propertyId)
             .eq('status', 'completed')
-            .gte('payment_date', rangeUTC(from, to).start)
-            .lt('payment_date', rangeUTC(from, to).end),
+            .gte('payment_date', rangeUTC(from, to, tz).start)
+            .lt('payment_date', rangeUTC(from, to, tz).end),
           supabase
             .from('bookings')
             .select('id, source, commission_rate, total_price, net_revenue, nights, check_in_date')
@@ -226,7 +219,7 @@ export function ReportsClient({
         if (seq === requestSeq.current) setLoading(false)
       }
     },
-    [propertyId, supabase, t],
+    [propertyId, supabase, t, tz],
   )
 
   const handleRangeChange = useCallback(
@@ -239,7 +232,7 @@ export function ReportsClient({
 
   // ── Metrics ───────────────────────────────────────────────────────────────
 
-  const { from, to, days } = getDateBounds(selectedRange)
+  const { from, to, days } = getDateBounds(selectedRange, tz)
 
   // Net of refunds, like the dashboard (lib/money)
   const totalRevenue = netReceived(payments)
@@ -255,19 +248,19 @@ export function ReportsClient({
   // ── Chart data ────────────────────────────────────────────────────────────
 
   const dailyData = useMemo(() => {
-    if (isEmpty) return buildSampleDailyData()
-    const { from: start, days: numDays } = getDateBounds(selectedRange)
+    if (isEmpty) return buildSampleDailyData(tz, loc.locale)
+    const { from: start, days: numDays } = getDateBounds(selectedRange, tz)
     const count = Math.min(numDays, 90)
     return Array.from({ length: count }, (_, i) => {
       const dayStr = addDaysISO(start, i)
-      const dayPayments = payments.filter((p) => dateOfInstant(p.payment_date) === dayStr)
+      const dayPayments = payments.filter((p) => dateOfInstant(p.payment_date, tz) === dayStr)
       return {
-        day: formatISODate(dayStr, { day: '2-digit', month: '2-digit' }),
+        day: formatISODate(dayStr, { day: '2-digit', month: '2-digit' }, loc.locale),
         revenue: dayPayments.filter((p) => p.type !== 'refund').reduce((s, p) => s + p.amount, 0),
         cash: dayPayments.filter((p) => p.method === 'cash').reduce((s, p) => s + p.amount, 0),
       }
     })
-  }, [isEmpty, payments, selectedRange])
+  }, [isEmpty, payments, selectedRange, tz, loc.locale])
 
   const sources: Record<string, { count: number; gross: number; net: number; commission_rate: number }> = {}
   bookings.forEach((b) => {
@@ -282,31 +275,28 @@ export function ReportsClient({
     : Object.entries(sources).map(([k, v]) => ({ name: sourceLabels[k] ?? k, value: v.gross }))
 
   const methodData = isEmpty
-    ? SAMPLE_METHOD_DATA
+    ? SAMPLE_METHOD_DATA.map((d) => ({ name: t(`payments.${d.key}`), value: d.value }))
     : ['cash', 'virement', 'cmi', 'wave', 'other']
         .map((m) => ({
-          name: ({
-            cash: t('payments.cash'),
-            virement: t('payments.virement'),
-            cmi: t('payments.cmi'),
-            wave: t('payments.wave'),
-            other: t('payments.other'),
-          } as Record<string, string>)[m] ?? m,
+          name: t(`payments.${m}`),
           value: payments.filter((p) => p.method === m).reduce((s, p) => s + p.amount, 0),
         }))
         .filter((d) => d.value > 0)
 
-  const dowLabels = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam']
+  const dowLabels = weekdayLabels(loc.locale)
   const dowCounts = [0, 0, 0, 0, 0, 0, 0]
   const dowTotals = [0, 0, 0, 0, 0, 0, 0]
   bookings.forEach((b) => {
-    const dow = new Date(b.check_in_date).getDay()
+    // Weekday of the calendar date itself (no host-timezone shift).
+    const dow = new Date(`${b.check_in_date.slice(0, 10)}T12:00:00Z`).getUTCDay()
     dowCounts[dow]++
     dowTotals[dow] += b.total_price
   })
-  const dowData = isEmpty
-    ? SAMPLE_DOW_DATA
-    : dowLabels.map((name, i) => ({ name, réservations: dowCounts[i], revenu: dowTotals[i] }))
+  const dowData = dowLabels.map((name, i) => ({
+    name,
+    count: isEmpty ? SAMPLE_DOW_COUNTS[i] : dowCounts[i],
+    revenue: isEmpty ? 0 : dowTotals[i],
+  }))
 
   const displayedSources = isEmpty
     ? SAMPLE_SOURCES
@@ -315,15 +305,15 @@ export function ReportsClient({
   const kpis = isEmpty
     ? [
         { label: t('reports.kpi.occupancy'), value: '72%' },
-        { label: t('reports.kpi.revpar'), value: formatCurrency(95) },
-        { label: t('reports.kpi.avgLos'), value: `2,8 ${t('common.nights')}` },
-        { label: t('reports.kpi.totalRevenue'), value: formatCurrency(47000) },
+        { label: t('reports.kpi.revpar'), value: money(95) },
+        { label: t('reports.kpi.avgLos'), value: `${oneDecimal.format(2.8)} ${t('common.nights')}` },
+        { label: t('reports.kpi.totalRevenue'), value: money(47000) },
       ]
     : [
         { label: t('reports.kpi.occupancy'), value: `${occupancyRate}%` },
-        { label: t('reports.kpi.revpar'), value: formatCurrency(revPAR) },
-        { label: t('reports.kpi.avgLos'), value: `${avgLOS.toFixed(1)} ${t('common.nights')}` },
-        { label: t('reports.kpi.totalRevenue'), value: formatCurrency(totalRevenue) },
+        { label: t('reports.kpi.revpar'), value: money(revPAR) },
+        { label: t('reports.kpi.avgLos'), value: `${oneDecimal.format(avgLOS)} ${t('common.nights')}` },
+        { label: t('reports.kpi.totalRevenue'), value: money(totalRevenue) },
       ]
 
   const rangeLabel = DATE_RANGES.find((r) => r.value === selectedRange)?.label ?? ''
@@ -364,11 +354,11 @@ export function ReportsClient({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => exportPaymentsCSV(payments, from, to)}
+            onClick={() => exportPaymentsCSV(payments, from, to, { t, currency: loc.currency, tz })}
             className="gap-2 h-8 text-xs bg-white border-[#E8ECF0] rounded-[10px]"
           >
             <Download className="w-3.5 h-3.5" />
-            Export CSV
+            {t('common.export')} CSV
           </Button>
         )}
       </div>
@@ -396,7 +386,7 @@ export function ReportsClient({
               <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#94A3B8' }} tickLine={false} axisLine={false} interval={Math.floor(dailyData.length / 8)} />
               <YAxis tick={{ fontSize: 10, fill: '#94A3B8' }} tickLine={false} axisLine={false} width={50} tickFormatter={(v: number) => v >= 1000 ? `${(v / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(v)} />
               <Tooltip
-                formatter={(v) => [formatCurrency(Number(v)), t('reports.revenue')]}
+                formatter={(v) => [money(Number(v)), t('reports.revenue')]}
                 contentStyle={{ fontSize: 11, borderRadius: 8, border: '1px solid #E8ECF0' }}
               />
               <Bar dataKey="revenue" fill="#0F6E56" radius={[3, 3, 0, 0]} />
@@ -413,7 +403,7 @@ export function ReportsClient({
                 {pieData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
               </Pie>
               <Tooltip
-                formatter={(v) => [formatCurrency(Number(v)), 'Revenu']}
+                formatter={(v) => [money(Number(v)), t('reports.revenue')]}
                 contentStyle={{ fontSize: 11, borderRadius: 8, border: '1px solid #E8ECF0' }}
               />
               <Legend iconSize={10} wrapperStyle={{ fontSize: 11 }} />
@@ -432,7 +422,7 @@ export function ReportsClient({
               <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94A3B8' }} tickLine={false} axisLine={false} />
               <YAxis tick={{ fontSize: 10, fill: '#94A3B8' }} tickLine={false} axisLine={false} width={28} />
               <Tooltip contentStyle={{ fontSize: 11, borderRadius: 8, border: '1px solid #E8ECF0' }} />
-              <Bar dataKey="réservations" fill="#5DCAA5" radius={[3, 3, 0, 0]} />
+              <Bar dataKey="count" name={t('reports.bookings')} fill="#5DCAA5" radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -445,7 +435,7 @@ export function ReportsClient({
                 {methodData.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
               </Pie>
               <Tooltip
-                formatter={(v) => [formatCurrency(Number(v)), t('payments.amount')]}
+                formatter={(v) => [money(Number(v)), t('payments.amount')]}
                 contentStyle={{ fontSize: 11, borderRadius: 8, border: '1px solid #E8ECF0' }}
               />
               <Legend iconSize={10} wrapperStyle={{ fontSize: 11 }} />
@@ -478,9 +468,9 @@ export function ReportsClient({
                 <tr key={s.key} className={cn(i < displayedSources.length - 1 && 'border-b border-[#F0F4F7]')}>
                   <td className="px-5 py-3 font-medium text-[#0A1F1C]">{sourceLabels[s.key] ?? s.key}</td>
                   <td className="px-5 py-3 text-right tabular-nums text-[#475569]">{s.count}</td>
-                  <td className="px-5 py-3 text-right tabular-nums text-[#475569]">{formatCurrency(s.gross)}</td>
+                  <td className="px-5 py-3 text-right tabular-nums text-[#475569]">{money(s.gross)}</td>
                   <td className="px-5 py-3 text-right text-[#94A3B8]">{s.gross > 0 ? Math.round((1 - s.net / s.gross) * 1000) / 10 : s.commission_rate}%</td>
-                  <td className="px-5 py-3 text-right text-[#0F6E56] font-semibold tabular-nums">{formatCurrency(s.net)}</td>
+                  <td className="px-5 py-3 text-right text-[#0F6E56] font-semibold tabular-nums">{money(s.net)}</td>
                 </tr>
               ))}
               {displayedSources.length > 1 && (
@@ -490,11 +480,11 @@ export function ReportsClient({
                     {displayedSources.reduce((s, r) => s + r.count, 0)}
                   </td>
                   <td className="px-5 py-3 text-right tabular-nums text-[#475569]">
-                    {formatCurrency(displayedSources.reduce((s, r) => s + r.gross, 0))}
+                    {money(displayedSources.reduce((s, r) => s + r.gross, 0))}
                   </td>
                   <td className="px-5 py-3" />
                   <td className="px-5 py-3 text-right text-[#0F6E56] tabular-nums">
-                    {formatCurrency(displayedSources.reduce((s, r) => s + r.net, 0))}
+                    {money(displayedSources.reduce((s, r) => s + r.net, 0))}
                   </td>
                 </tr>
               )}

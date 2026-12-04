@@ -15,8 +15,8 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { buildWhatsAppLink } from '@/lib/whatsapp/templates'
 import { useCanDo } from '@/app/context/SessionContext'
-import { formatCurrency, formatDate, formatDateShort } from '@/lib/utils'
-import { differenceInCalendarDays, parseISO } from 'date-fns'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { sourceLabel as bookingSourceLabel } from '@/components/bookings/source-label'
 import type { Booking, Guest, Payment, Bed, Room } from '@/types'
 import {
   User, Phone, MessageSquare, Calendar, CreditCard, FileText,
@@ -25,7 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useT } from '@/app/context/LanguageContext'
-import { PROPERTY_TZ } from '@/lib/dates'
+import { diffDaysISO } from '@/lib/dates'
 
 // Full hydrated booking as returned from the detail fetch
 export type FullBooking = Booking & {
@@ -74,6 +74,9 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
   // payment/revenue access.
   const canSeeGuestDetails = useCanDo('check_in_guests')
   const t = useT()
+  const pl = usePropertyLocale()
+  const formatCurrency = pl.money
+  const isoDate = (iso: string, opts: Intl.DateTimeFormatOptions) => pl.formatISO(iso.slice(0, 10), opts)
   // Call both hooks unconditionally (no || short-circuit) — rules-of-hooks.
   const canRecordPayments = useCanDo('record_payments')
   const canViewRevenue = useCanDo('view_revenue')
@@ -144,32 +147,24 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
     .filter((p) => p.status === 'completed')
     .reduce((s, p) => s + (p.type !== 'refund' ? p.amount : -p.amount), 0)
   const balance = booking ? booking.total_price - amountPaid : 0
+  // Calendar days until checkout, counted in the property's zone.
   const daysLeft = booking
-    ? differenceInCalendarDays(parseISO(booking.check_out_date), new Date())
+    ? diffDaysISO(pl.today(), booking.check_out_date.slice(0, 10))
     : 0
 
   const docTypeLabel: Record<string, string> = {
-    passport: 'Passeport',
-    cin: 'CIN',
-    id_card: 'Carte d’identité',
-  }
-
-  const sourceLabel: Record<string, string> = {
-    direct: 'Direct',
-    booking_com: 'Booking.com',
-    hostelworld: 'Hostelworld',
-    airbnb: 'Airbnb',
-    phone: 'Téléphone',
-    walkin: 'Walk-in',
+    passport: t('checkin.docType.passport'),
+    cin: t('checkin.docType.cin'),
+    id_card: t('checkin.docType.idCard'),
   }
 
   const statusLabel: Record<string, string> = {
-    pending: 'En attente',
-    confirmed: 'Confirmé',
-    checked_in: 'Checké in',
-    checked_out: 'Checké out',
-    cancelled: 'Annulé',
-    no_show: 'No-show',
+    pending: t('bookings.status.pending'),
+    confirmed: t('bookings.status.confirmed'),
+    checked_in: t('bookings.status.checked_in'),
+    checked_out: t('bookings.status.checked_out'),
+    cancelled: t('bookings.status.cancelled'),
+    no_show: t('bookings.status.no_show'),
   }
 
   const statusColor: Record<string, string> = {
@@ -182,11 +177,11 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
   }
 
   const methodLabel: Record<string, string> = {
-    cash: 'Espèces',
-    virement: 'Virement',
-    cmi: 'CMI',
-    wave: 'Wave',
-    other: 'Autre',
+    cash: t('payments.cash'),
+    virement: t('payments.virement'),
+    cmi: t('payments.cmi'),
+    wave: t('payments.wave'),
+    other: t('payments.other'),
   }
 
   return (
@@ -200,10 +195,10 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
       >
         <SheetHeader className="pb-1">
           <SheetTitle className="text-base font-black text-[#0A1F1C]">
-            {loading ? 'Chargement…' : guest ? `${guest.first_name} ${guest.last_name}` : 'Réservation'}
+            {loading ? t('common.loading') : guest ? `${guest.first_name} ${guest.last_name}` : t('sheet.booking')}
           </SheetTitle>
           <SheetDescription className="sr-only">
-            {booking ? `Réservation de ${guest?.first_name ?? ''}` : 'Détails de la réservation'}
+            {booking ? `${t('sheet.booking')} — ${guest?.first_name ?? ''}` : t('bookings.detailsTitle')}
           </SheetDescription>
           <div className="flex items-center gap-2 flex-wrap mt-1">
             {booking && (
@@ -213,12 +208,12 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
             )}
             {booking?.source && (
               <Badge variant="outline" className="text-xs">
-                {sourceLabel[booking.source] ?? booking.source}
+                {bookingSourceLabel(booking.source, t)}
               </Badge>
             )}
             {guest?.is_flagged && (
               <Badge className="text-xs bg-red-100 text-red-700 border border-red-200 gap-1">
-                <AlertTriangle className="w-3 h-3" /> Signalé
+                <AlertTriangle className="w-3 h-3" /> {t('guests.flagged')}
               </Badge>
             )}
           </div>
@@ -239,7 +234,7 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
               <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex gap-3 items-start">
                 <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-xs font-bold text-red-700 mb-0.5">Client signalé</p>
+                  <p className="text-xs font-bold text-red-700 mb-0.5">{t('guest.flagged')}</p>
                   <p className="text-xs text-red-600">{guest.flag_reason}</p>
                 </div>
               </div>
@@ -252,7 +247,7 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
                   <a href={`tel:${guest.phone}`} className="flex-1">
                     <Button variant="outline" className="w-full h-10 text-sm gap-2">
                       <Phone className="w-3.5 h-3.5" />
-                      Appeler
+                      {t('common.call')}
                     </Button>
                   </a>
                 )}
@@ -271,7 +266,7 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
                 )}
                 {guest.id && (
                   <Link href={`/guests/${guest.id}`}>
-                    <Button variant="outline" className="h-10 w-10 p-0" title="Voir profil complet">
+                    <Button variant="outline" className="h-10 w-10 p-0" title={t('sheet.fullProfile')}>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </Button>
                   </Link>
@@ -280,49 +275,49 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
             )}
 
             {/* ─────────── STAY ─────────── */}
-            <SectionTitle>Séjour</SectionTitle>
+            <SectionTitle>{t('checkin.nav.stay')}</SectionTitle>
             <div className="rounded-2xl border border-slate-100 bg-white overflow-hidden">
               {/* Timeline bar */}
               <div className="grid grid-cols-3 divide-x divide-slate-100 bg-slate-50/60">
                 <div className="flex flex-col items-center py-3 px-2">
-                  <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">Arrivée</p>
-                  <p className="text-sm font-black text-[#0A1F1C]">{formatDateShort(booking.check_in_date)}</p>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">{t('bookings.checkin')}</p>
+                  <p className="text-sm font-black text-[#0A1F1C]">{isoDate(booking.check_in_date, { day: '2-digit', month: '2-digit', year: 'numeric' })}</p>
                   {booking.check_in_time && (
-                    <p className="text-[10px] text-slate-400 mt-0.5">{booking.check_in_time.slice(11, 16)}</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{pl.formatTime(booking.check_in_time)}</p>
                   )}
                 </div>
                 <div className="flex flex-col items-center py-3 px-2 bg-[#0F6E56] text-white">
                   <Calendar className="w-3.5 h-3.5 opacity-70 mb-1" />
                   <p className="text-base font-black leading-none">{booking.nights}</p>
-                  <p className="text-[9px] opacity-70 mt-0.5">{booking.nights !== 1 ? 'nuits' : 'nuit'}</p>
+                  <p className="text-[9px] opacity-70 mt-0.5">{booking.nights !== 1 ? t('common.nights') : t('common.night')}</p>
                 </div>
                 <div className={['flex flex-col items-center py-3 px-2', daysLeft <= 1 ? 'bg-red-50' : ''].join(' ')}>
-                  <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">Départ</p>
+                  <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mb-1">{t('bookings.checkout')}</p>
                   <p className={['text-sm font-black', daysLeft <= 1 ? 'text-red-600' : 'text-[#0A1F1C]'].join(' ')}>
-                    {formatDateShort(booking.check_out_date)}
+                    {isoDate(booking.check_out_date, { day: '2-digit', month: '2-digit', year: 'numeric' })}
                   </p>
-                  {daysLeft === 0 && <p className="text-[9px] text-red-500 font-bold mt-0.5">Aujourd&apos;hui</p>}
-                  {daysLeft > 0 && <p className="text-[9px] text-slate-400 mt-0.5">dans {daysLeft}j</p>}
+                  {daysLeft === 0 && <p className="text-[9px] text-red-500 font-bold mt-0.5">{t('common.today')}</p>}
+                  {daysLeft > 0 && <p className="text-[9px] text-slate-400 mt-0.5">{t('sheet.inDays').replace('{n}', String(daysLeft))}</p>}
                   {booking.check_out_time && (
-                    <p className="text-[10px] text-slate-400 mt-0.5">{booking.check_out_time.slice(11, 16)}</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">{pl.formatTime(booking.check_out_time)}</p>
                   )}
                 </div>
               </div>
 
               {/* Stay details */}
               <div className="px-4 py-1">
-                <DetailRow icon={BedDouble} label="Lit" value={bed ? `${bed.name}${room ? ` — ${room.name}` : ''}` : '—'} />
-                <DetailRow icon={Users} label="Adultes" value={booking.adults > 1 ? String(booking.adults) : null} />
-                <DetailRow icon={Hash} label="Réf. externe" value={booking.external_booking_id} />
-                <DetailRow icon={Clock} label="Arrivée prévue" value={booking.expected_arrival_time} />
+                <DetailRow icon={BedDouble} label={t('beds.bed')} value={bed ? `${bed.name}${room ? ` — ${room.name}` : ''}` : '—'} />
+                <DetailRow icon={Users} label={t('bookings.adults')} value={booking.adults > 1 ? String(booking.adults) : null} />
+                <DetailRow icon={Hash} label={t('bookings.externalRef')} value={booking.external_booking_id} />
+                <DetailRow icon={Clock} label={t('sheet.expectedArrival')} value={booking.expected_arrival_time} />
                 {booking.special_requests && (
-                  <DetailRow icon={FileText} label="Demandes spéciales" value={booking.special_requests} />
+                  <DetailRow icon={FileText} label={t('bookings.specialRequests')} value={booking.special_requests} />
                 )}
                 {booking.internal_notes && (
-                  <DetailRow icon={FileText} label="Notes internes" value={booking.internal_notes} />
+                  <DetailRow icon={FileText} label={t('bookings.internalNotes')} value={booking.internal_notes} />
                 )}
                 {booking.arrival_notes && (
-                  <DetailRow icon={FileText} label="Notes d&apos;arrivée" value={booking.arrival_notes} />
+                  <DetailRow icon={FileText} label={t('arrival.notesLabel')} value={booking.arrival_notes} />
                 )}
               </div>
             </div>
@@ -330,62 +325,62 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
             {/* ─────────── GUEST IDENTITY ─────────── */}
             {guest && canSeeGuestDetails && (
               <>
-                <SectionTitle>Identité</SectionTitle>
+                <SectionTitle>{t('sheet.identity')}</SectionTitle>
                 <div className="rounded-2xl border border-slate-100 bg-white px-4 py-1">
                   <DetailRow
                     icon={User}
-                    label="Nom complet"
+                    label={t('staff.fullName')}
                     value={`${guest.last_name.toUpperCase()} ${guest.first_name}`}
                   />
                   <DetailRow
                     icon={Flag}
-                    label="Nationalité"
+                    label={t('checkin.step2.nationality')}
                     value={guest.nationality}
                   />
                   <DetailRow
                     icon={User}
-                    label="Genre"
-                    value={guest.gender === 'M' ? 'Masculin' : guest.gender === 'F' ? 'Féminin' : null}
+                    label={t('checkin.step2.gender')}
+                    value={guest.gender === 'M' ? t('checkin.gender.male') : guest.gender === 'F' ? t('checkin.gender.female') : null}
                   />
                   <DetailRow
                     icon={Calendar}
-                    label="Date de naissance"
-                    value={guest.date_of_birth ? formatDate(guest.date_of_birth) : null}
+                    label={t('checkin.step2.dob')}
+                    value={guest.date_of_birth ? isoDate(guest.date_of_birth, { day: '2-digit', month: 'long', year: 'numeric' }) : null}
                   />
                   <DetailRow
                     icon={FileText}
                     label={docTypeLabel[guest.document_type] ?? guest.document_type}
                     value={guest.document_number}
                   />
-                  <DetailRow icon={Briefcase} label="Profession" value={guest.profession} />
-                  <DetailRow icon={Globe} label="Pays de résidence" value={guest.country_of_residence} />
+                  <DetailRow icon={Briefcase} label={t('checkin.step2.profession')} value={guest.profession} />
+                  <DetailRow icon={Globe} label={t('checkin.step2.residence')} value={guest.country_of_residence} />
                 </div>
 
                 {/* ─────────── CONTACT ─────────── */}
-                <SectionTitle>Contact</SectionTitle>
+                <SectionTitle>{t('sheet.contact')}</SectionTitle>
                 <div className="rounded-2xl border border-slate-100 bg-white px-4 py-1">
-                  <DetailRow icon={Phone} label="Téléphone" value={guest.phone} />
+                  <DetailRow icon={Phone} label={t('common.phone')} value={guest.phone} />
                   <DetailRow icon={MessageSquare} label="WhatsApp" value={guest.whatsapp !== guest.phone ? guest.whatsapp : null} />
-                  <DetailRow icon={Mail} label="Email" value={guest.email} />
+                  <DetailRow icon={Mail} label={t('common.email')} value={guest.email} />
                 </div>
 
-                {/* ─────────── MOROCCO INFO ─────────── */}
+                {/* ─────────── POLICE-FORM INFO (address in Morocco, next destination) ─────────── */}
                 {(guest.address_in_morocco ?? guest.next_destination) && (
                   <>
-                    <SectionTitle>Séjour au Maroc</SectionTitle>
+                    <SectionTitle>{t('sheet.localStay')}</SectionTitle>
                     <div className="rounded-2xl border border-slate-100 bg-white px-4 py-1">
-                      <DetailRow icon={MapPin} label="Adresse au Maroc" value={guest.address_in_morocco} />
-                      <DetailRow icon={Navigation} label="Prochaine destination" value={guest.next_destination} />
+                      <DetailRow icon={MapPin} label={t('checkin.step2.addressMorocco')} value={guest.address_in_morocco} />
+                      <DetailRow icon={Navigation} label={t('checkin.step2.nextDest')} value={guest.next_destination} />
                     </div>
                   </>
                 )}
 
                 {/* ─────────── HISTORY ─────────── */}
-                <SectionTitle>Historique</SectionTitle>
+                <SectionTitle>{t('whatsapp.log')}</SectionTitle>
                 <div className="rounded-2xl border border-slate-100 bg-white px-4 py-1">
-                  <DetailRow icon={Calendar} label="Séjours totaux" value={String(guest.total_stays)} />
-                  <DetailRow icon={CreditCard} label="Total dépensé" value={guest.total_spent > 0 ? formatCurrency(guest.total_spent) : null} />
-                  {guest.notes && <DetailRow icon={FileText} label="Notes client" value={guest.notes} />}
+                  <DetailRow icon={Calendar} label={t('sheet.totalStays')} value={String(guest.total_stays)} />
+                  <DetailRow icon={CreditCard} label={t('sheet.totalSpent')} value={guest.total_spent > 0 ? formatCurrency(guest.total_spent) : null} />
+                  {guest.notes && <DetailRow icon={FileText} label={t('sheet.guestNotes')} value={guest.notes} />}
                 </div>
               </>
             )}
@@ -393,37 +388,37 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
             {/* ─────────── FINANCIAL ─────────── */}
             {canSeeFinances && (
               <>
-            <SectionTitle>Finances</SectionTitle>
+            <SectionTitle>{t('sheet.finances')}</SectionTitle>
             <div className="rounded-2xl border border-slate-100 bg-white overflow-hidden">
               <div className="px-4 py-3 space-y-2 border-b border-slate-100">
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-slate-500">Total séjour</span>
+                  <span className="text-sm text-slate-500">{t('sheet.stayTotal')}</span>
                   <span className="text-sm font-bold text-[#0A1F1C]">{formatCurrency(booking.total_price)}</span>
                 </div>
                 {booking.commission_rate > 0 && (
                   <>
                     <div className="flex justify-between items-center">
-                      <span className="text-xs text-slate-400">Commission ({booking.commission_rate}%)</span>
+                      <span className="text-xs text-slate-400">{t('bookings.commission')} ({booking.commission_rate}%)</span>
                       <span className="text-xs text-slate-400">−{formatCurrency(booking.total_price * booking.commission_rate / 100)}</span>
                     </div>
                     <div className="flex justify-between items-center">
-                      <span className="text-xs text-slate-500">Revenu net</span>
+                      <span className="text-xs text-slate-500">{t('bookings.netRevenue')}</span>
                       <span className="text-xs font-semibold text-[#0F6E56]">{formatCurrency(booking.net_revenue)}</span>
                     </div>
                   </>
                 )}
                 <div className="flex justify-between items-center">
-                  <span className="text-sm text-slate-500">Encaissé</span>
+                  <span className="text-sm text-slate-500">{t('sheet.collected')}</span>
                   <span className="text-sm font-bold text-[#0F6E56]">{formatCurrency(amountPaid)}</span>
                 </div>
                 {balance > 0.01 ? (
                   <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-                    <span className="text-sm font-bold text-red-600">Solde dû</span>
+                    <span className="text-sm font-bold text-red-600">{t('payments.balance')}</span>
                     <span className="text-sm font-black text-red-600">{formatCurrency(balance)}</span>
                   </div>
                 ) : amountPaid > 0 ? (
                   <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-                    <span className="text-sm font-bold text-[#0F6E56]">Soldé ✓</span>
+                    <span className="text-sm font-bold text-[#0F6E56]">{t('bookings.settled')} ✓</span>
                   </div>
                 ) : null}
               </div>
@@ -440,10 +435,10 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-[#0A1F1C] truncate">
                             {methodLabel[p.method] ?? p.method}
-                            {p.type === 'deposit' ? ' (acompte)' : p.type === 'refund' ? ' (remboursement)' : ''}
+                            {p.type === 'deposit' ? ` (${t('payments.type.deposit')})` : p.type === 'refund' ? ` (${t('payments.type.refund')})` : ''}
                           </p>
                           <p className="text-[10px] text-slate-400">
-                            {new Date(p.payment_date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric', timeZone: PROPERTY_TZ })}
+                            {new Date(p.payment_date).toLocaleDateString(pl.locale, { day: '2-digit', month: 'short', year: 'numeric', timeZone: pl.timezone })}
                             {p.reference && ` · ${p.reference}`}
                           </p>
                         </div>
@@ -463,10 +458,10 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
             {canSeeGuestDetails && booking.police_fiche_generated && (
               <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 flex items-center gap-3">
                 <FileText className="w-4 h-4 text-slate-400 flex-shrink-0" />
-                <span className="text-xs text-slate-600 flex-1">Fiche de police générée</span>
+                <span className="text-xs text-slate-600 flex-1">{t('bookings.policeFormGenerated')}</span>
                 {booking.police_fiche_url && (
                   <a href={booking.police_fiche_url} target="_blank" rel="noreferrer">
-                    <Button variant="outline" size="sm" className="h-7 text-xs">Voir</Button>
+                    <Button variant="outline" size="sm" className="h-7 text-xs">{t('common.view')}</Button>
                   </a>
                 )}
               </div>
@@ -479,7 +474,7 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
                   <Link href={`/guests/${guest.id}`} className="flex-1">
                     <Button variant="outline" className="w-full gap-2 h-10 text-sm">
                       <User className="w-3.5 h-3.5" />
-                      Profil complet
+                      {t('sheet.fullProfile')}
                     </Button>
                   </Link>
                 )}
@@ -487,7 +482,7 @@ export function BookingDetailSheet({ bookingId, onClose, isMobile = false }: Pro
                   <Link href={`/bookings/${booking.id}`} className="flex-1">
                     <Button variant="outline" className="w-full gap-2 h-10 text-sm">
                       <FileText className="w-3.5 h-3.5" />
-                      Réservation
+                      {t('sheet.booking')}
                     </Button>
                   </Link>
                 )}

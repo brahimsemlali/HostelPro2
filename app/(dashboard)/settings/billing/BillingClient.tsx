@@ -9,14 +9,22 @@ import { BILLING_PLANS, BANK_WIRE_DETAILS } from '@/lib/constants'
 import type { Subscription } from '@/types'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
+import { formatMoney } from '@/lib/locale'
 
 // Card checkout (LemonSqueezy) stays off until the store is live. Until then
 // owners pay by bank transfer or cash and the superadmin extends the period.
 const CARD_PAYMENTS_ENABLED = process.env.NEXT_PUBLIC_CARD_PAYMENTS_ENABLED === 'true'
 const SUPPORT_WA = '212679760746'
+// OUR subscription price to the hostel: billed in MAD whatever the property's own currency.
+const PLAN_CURRENCY = 'MAD'
 
-function manualPaymentLink(planName: string, price: number, propertyId: string): string {
-  const msg = `Bonjour, je souhaite activer le forfait ${planName} (${price.toLocaleString('fr-MA')} MAD/mois) par virement ou en espèces. Réf. compte : ${propertyId.slice(0, 8)}`
+function manualPaymentLink(template: string, planName: string, price: string, propertyId: string): string {
+  const msg = template
+    .replace('{plan}', planName)
+    .replace('{price}', price)
+    .replace('{ref}', propertyId.slice(0, 8))
   return `https://wa.me/${SUPPORT_WA}?text=${encodeURIComponent(msg)}`
 }
 
@@ -26,6 +34,9 @@ interface Props {
 }
 
 export function BillingClient({ propertyId, subscription }: Props) {
+  const t = useT()
+  const { lang, formatDate } = usePropertyLocale()
+  const planPrice = (n: number) => formatMoney(n, PLAN_CURRENCY, lang)
   const [loadingVariant, setLoadingVariant] = useState<string | null>(null)
   const [requestedPlan, setRequestedPlan] = useState<string | null>(null)
 
@@ -34,7 +45,7 @@ export function BillingClient({ propertyId, subscription }: Props) {
 
     // Show success toast when returning from LemonSqueezy checkout
     if (params.get('success') === '1') {
-      toast.success('Paiement confirmé — votre abonnement est actif !')
+      toast.success(t('billing.paymentConfirmed'))
       window.history.replaceState({}, '', window.location.pathname)
       return
     }
@@ -61,12 +72,12 @@ export function BillingClient({ propertyId, subscription }: Props) {
       })
       const data = await res.json() as { url?: string; error?: string }
       if (!res.ok || !data.url) {
-        toast.error(data.error ?? 'Erreur lors de la création du paiement')
+        toast.error(data.error ?? t('billing.checkoutError'))
         return
       }
       window.location.href = data.url
     } catch {
-      toast.error('Impossible de contacter le service de paiement')
+      toast.error(t('billing.serviceUnreachable'))
     } finally {
       setLoadingVariant(null)
     }
@@ -84,8 +95,8 @@ export function BillingClient({ propertyId, subscription }: Props) {
   return (
     <div className="p-6 space-y-8 max-w-5xl mx-auto hp-page-in">
       <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold text-[#0A1F1C]">Abonnement & Facturation</h1>
-        <p className="text-[#94A3B8] text-sm">Gérez votre accès à Sweet Reservation et vos méthodes de paiement.</p>
+        <h1 className="text-2xl font-semibold text-[#0A1F1C]">{t('billing.title')}</h1>
+        <p className="text-[#94A3B8] text-sm">{t('billing.subtitle')}</p>
       </div>
 
       {/* Current Status Banner */}
@@ -103,21 +114,26 @@ export function BillingClient({ propertyId, subscription }: Props) {
             </div>
             <div>
               <p className="font-semibold text-[#0A1F1C]">
-                Statut : {isActive ? (isTrial ? `Essai Gratuit${trialDaysLeft !== null ? ` — ${trialDaysLeft}j restants` : ''}` : 'Actif') : 'Inactif / Expiré'}
+                {t('billing.status')}{' '}
+                {isActive
+                  ? (isTrial
+                    ? `${t('billing.trial')}${trialDaysLeft !== null ? ` — ${t('billing.daysLeft').replace('{n}', String(trialDaysLeft))}` : ''}`
+                    : t('billing.active'))
+                  : t('billing.inactive')}
               </p>
               <p className="text-sm text-[#475569]">
                 {subscription
                   ? isTrial
-                    ? `Votre essai gratuit se termine le ${periodEnd!.toLocaleDateString('fr-FR')}. Souscrivez pour continuer.`
-                    : `Votre abonnement ${subscription.provider === 'manual_wire' ? 'manuel' : 'automatique'} se renouvelle le ${periodEnd!.toLocaleDateString('fr-FR')}`
-                  : "Vous n'avez pas encore d'abonnement actif."}
+                    ? t('billing.trialEnds').replace('{date}', formatDate(periodEnd!))
+                    : (subscription.provider === 'manual_wire' ? t('billing.renewsManual') : t('billing.renewsAuto')).replace('{date}', formatDate(periodEnd!))
+                  : t('billing.noSubscription')}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             {isActive && (
               <Badge className={cn("hover:opacity-90", isTrial ? "bg-amber-500" : "bg-[#0F6E56]")}>
-                {isTrial ? 'Essai' : subscription?.provider === 'manual_wire' ? 'Virement' : 'LemonSqueezy'}
+                {isTrial ? t('billing.badgeTrial') : subscription?.provider === 'manual_wire' ? t('billing.badgeWire') : 'LemonSqueezy'}
               </Badge>
             )}
             {subscription?.customer_portal_url && (
@@ -128,7 +144,7 @@ export function BillingClient({ propertyId, subscription }: Props) {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-[#E8ECF0] px-3 py-2 text-sm font-medium text-[#475569] hover:border-[#0F6E56]/40 hover:text-[#0F6E56] transition-colors"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                Gérer / annuler
+                {t('billing.manage')}
               </a>
             )}
           </div>
@@ -138,7 +154,7 @@ export function BillingClient({ propertyId, subscription }: Props) {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Pricing Plans */}
         <div className="lg:col-span-2 space-y-6">
-          <h2 className="text-lg font-semibold text-[#0A1F1C]">Choisir un forfait</h2>
+          <h2 className="text-lg font-semibold text-[#0A1F1C]">{t('billing.choosePlan')}</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {BILLING_PLANS.map((plan) => {
               // Once an LS subscription is active, starting a fresh checkout
@@ -156,8 +172,8 @@ export function BillingClient({ propertyId, subscription }: Props) {
                 <CardHeader>
                   <CardTitle className="text-xl">{plan.name}</CardTitle>
                   <div className="flex items-baseline gap-1 mt-2">
-                    <span className="text-3xl font-bold text-[#0A1F1C]">{plan.price.toLocaleString('fr-MA')} MAD</span>
-                    <span className="text-[#94A3B8] text-sm">/mois</span>
+                    <span className="text-3xl font-bold text-[#0A1F1C]">{planPrice(plan.price)}</span>
+                    <span className="text-[#94A3B8] text-sm">{t('billing.perMonth')}</span>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -171,7 +187,7 @@ export function BillingClient({ propertyId, subscription }: Props) {
                   </ul>
                   {isCurrentPlan ? (
                     <Button className="w-full rounded-xl py-6" variant="outline" disabled>
-                      Forfait actuel
+                      {t('billing.currentPlan')}
                     </Button>
                   ) : hasActiveLsSub ? (
                     portalUrl ? (
@@ -182,22 +198,22 @@ export function BillingClient({ propertyId, subscription }: Props) {
                         className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#0F6E56]/30 py-4 text-sm font-medium text-[#0F6E56] hover:bg-[#0F6E56]/5 transition-colors"
                       >
                         <ExternalLink className="w-4 h-4" />
-                        Changer via le portail
+                        {t('billing.changeViaPortal')}
                       </a>
                     ) : (
                       <Button className="w-full rounded-xl py-6" variant="outline" disabled>
-                        Gérez votre forfait via le portail
+                        {t('billing.manageViaPortal')}
                       </Button>
                     )
                   ) : !CARD_PAYMENTS_ENABLED ? (
                     <a
-                      href={manualPaymentLink(plan.name.replace(/ \(.*\)$/, ''), plan.price, propertyId)}
+                      href={manualPaymentLink(t('billing.waMessage'), plan.name.replace(/ \(.*\)$/, ''), planPrice(plan.price), propertyId)}
                       target="_blank"
                       rel="noreferrer"
                       className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F6E56] py-4 text-sm font-medium text-white hover:bg-[#0c5a46] transition-colors"
                     >
                       <MessageCircle className="w-4 h-4" />
-                      Choisir ce forfait
+                      {t('billing.choosePlanCta')}
                     </a>
                   ) : (
                     <Button
@@ -206,8 +222,8 @@ export function BillingClient({ propertyId, subscription }: Props) {
                       onClick={() => handleCheckout(plan.ls_variant_id)}
                     >
                       {loadingVariant === plan.ls_variant_id
-                        ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />Chargement…</>
-                        : 'Sélectionner'
+                        ? <><Loader2 className="w-4 h-4 animate-spin mr-2" />{t('billing.loading')}</>
+                        : t('billing.select')
                       }
                     </Button>
                   )}
@@ -220,25 +236,25 @@ export function BillingClient({ propertyId, subscription }: Props) {
 
         {/* Local Payment (Virement) */}
         <div className="space-y-6">
-          <h2 className="text-lg font-semibold text-[#0A1F1C]">Paiement au Maroc</h2>
+          <h2 className="text-lg font-semibold text-[#0A1F1C]">{t('billing.localPaymentTitle')}</h2>
           <Card className="border-[#E8ECF0] bg-[#F8FAFC]">
             <CardHeader className="pb-2">
               <div className="flex items-center gap-2 text-[#0F6E56] mb-1">
                 <Landmark className="w-5 h-5" />
-                <span className="font-semibold">Virement ou espèces</span>
+                <span className="font-semibold">{t('billing.wireOrCash')}</span>
               </div>
               <CardDescription>
-                Payez en MAD par virement national, ou en espèces sur rendez-vous. Votre accès est prolongé dès réception.
+                {t('billing.wireDesc')}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-3 bg-white p-4 rounded-xl border border-[#E8ECF0] text-sm">
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-[#94A3B8] font-bold">Banque</p>
+                  <p className="text-[10px] uppercase tracking-wider text-[#94A3B8] font-bold">{t('billing.bank')}</p>
                   <p className="font-medium text-[#0A1F1C]">{BANK_WIRE_DETAILS.bank_name}</p>
                 </div>
                 <div>
-                  <p className="text-[10px] uppercase tracking-wider text-[#94A3B8] font-bold">Titulaire</p>
+                  <p className="text-[10px] uppercase tracking-wider text-[#94A3B8] font-bold">{t('billing.holder')}</p>
                   <p className="font-medium text-[#0A1F1C]">{BANK_WIRE_DETAILS.account_holder}</p>
                 </div>
                 <div>
@@ -249,12 +265,12 @@ export function BillingClient({ propertyId, subscription }: Props) {
               
               <div className="space-y-2">
                 <p className="text-xs text-[#64748B] italic">
-                  * Après le virement, envoyez une capture d&apos;écran sur WhatsApp. Pour payer en espèces, écrivez-nous sur WhatsApp.
+                  * {t('billing.wireNote')}
                 </p>
                 <Button variant="outline" className="w-full border-[#25D366]/30 text-[#25D366] hover:bg-[#25D366]/5 gap-2"
                   onClick={() => window.open(`https://wa.me/${SUPPORT_WA}`, '_blank')}>
                   <MessageCircle className="w-4 h-4" />
-                  Envoyer le reçu (WhatsApp)
+                  {t('billing.sendReceipt')}
                 </Button>
               </div>
             </CardContent>

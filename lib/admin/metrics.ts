@@ -3,7 +3,7 @@
 
 import { BILLING_PLANS } from '@/lib/constants'
 import { GRACE_DAYS } from '@/lib/billing'
-import { dateOfInstant } from '@/lib/dates'
+import { dateOfInstant, PLATFORM_TZ } from '@/lib/dates'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -94,7 +94,7 @@ export function chaseRank(b: ChaseBucket): number {
 
 /** 'YYYY-MM' of an instant, in Morocco time. */
 export function monthKey(instant: string | Date): string {
-  return dateOfInstant(instant).slice(0, 7)
+  return dateOfInstant(instant, PLATFORM_TZ).slice(0, 7)
 }
 
 /** The last `count` month keys ending with the current one, oldest first. */

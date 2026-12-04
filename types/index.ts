@@ -10,6 +10,10 @@ export type Property = {
   check_in_time: string
   check_out_time: string
   currency: string
+  /** IANA zone (migration 040). */
+  timezone?: string
+  /** ISO 3166-1 alpha-2 (migration 040). */
+  country?: string
   default_language: string
   police_prefecture: string | null
   review_url: string | null
@@ -29,7 +33,22 @@ export type Room = {
   type: 'dorm' | 'private'
   floor: number
   gender_policy: 'mixed' | 'female' | 'male'
+  /** Sellable type (migration 036). Absent until 036 is applied. */
+  room_type_id?: string | null
   created_at: string
+}
+
+/** What is sold on channels (migration 036): a dorm sells beds, a private room sells the room. */
+export type RoomType = {
+  id: string
+  property_id: string
+  name: string
+  kind: 'dorm' | 'private'
+  sell_unit: 'bed' | 'room'
+  gender_policy: 'mixed' | 'female' | 'male'
+  max_occupancy: number
+  default_rate: number | null
+  channex_room_type_id: string | null
 }
 
 export type BedStatus = 'available' | 'occupied' | 'dirty' | 'maintenance' | 'blocked'
@@ -256,6 +275,12 @@ export type UserSession = {
   subscriptionProvider: string | null
   /** All properties this owner controls — only populated for owners, empty for staff */
   allProperties: { id: string; name: string; city: string }[]
+  /** Active property's ISO country code (migration 040; 'MA' before it). */
+  country: string
+  /** Active property's ISO 4217 currency. Format money with it, never assume MAD. */
+  currency: string
+  /** Active property's IANA time zone. Every "today"/date range uses it. */
+  timezone: string
 }
 
 export type NightAudit = {

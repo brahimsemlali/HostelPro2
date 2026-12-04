@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { BILLING_PLANS } from '@/lib/constants'
-import { addDaysISO, dayStartUTC } from '@/lib/dates'
+import { addDaysISO, dayStartUTC, PLATFORM_TZ } from '@/lib/dates'
 import { extendPeriod, isMissingTable } from '@/lib/admin/metrics'
 import { requireSuperAdmin, logAdminAction } from '@/lib/admin/server'
 
@@ -167,7 +167,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     case 'set_end_date': {
       if (!isoDate(body.date)) return fail('Date invalide')
       // Access through the whole chosen day (Morocco time).
-      const end = dayStartUTC(addDaysISO(body.date, 1))
+      const end = dayStartUTC(addDaysISO(body.date, 1), PLATFORM_TZ)
       const status = sub?.status === 'trialing' ? 'trialing' : 'active'
       const { error } = await upsertSub({
         status,

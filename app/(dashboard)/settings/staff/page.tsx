@@ -1,10 +1,10 @@
 import { redirect } from 'next/navigation'
-import { createClient, getUserSession } from '@/lib/supabase/server'
+import { createClient, getUserSession, redirectWithoutSession } from '@/lib/supabase/server'
 import { StaffClient } from './StaffClient'
 
 export default async function StaffPage() {
   const session = await getUserSession()
-  if (!session) redirect('/login')
+  if (!session) return redirectWithoutSession()
   if (!session.isOwner) redirect('/settings')
 
   const supabase = await createClient()

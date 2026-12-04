@@ -11,6 +11,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
+import { useT } from '@/app/context/LanguageContext'
+import { usePropertyLocale } from '@/app/context/PropertyLocaleContext'
 import { isValidIce, missingLegalFields, type PropertyLegal, type TouristTaxMode } from '@/lib/invoicing'
 
 type Props = {
@@ -23,6 +25,8 @@ const card = 'bg-white border border-[#E8ECF0] rounded-[16px] p-6 shadow-[0_1px_
 
 export function InvoicingSettingsClient({ property, legal, unavailable }: Props) {
   const router = useRouter()
+  const t = useT()
+  const { currencySymbol } = usePropertyLocale()
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState({
     legal_name: legal?.legal_name ?? '',
@@ -45,11 +49,11 @@ export function InvoicingSettingsClient({ property, legal, unavailable }: Props)
   const missing = missingLegalFields({ ...form, ice: form.ice.trim() } as PropertyLegal)
 
   async function handleSave() {
-    if (iceError) return toast.error('L\'ICE doit contenir exactement 15 chiffres.')
+    if (iceError) return toast.error(t('invoicing.iceInvalid'))
     const rate = Number(vatRate.replace(',', '.'))
     const tax = Number(taxPerNight.replace(',', '.'))
-    if (vatRegistered && (!Number.isFinite(rate) || rate < 0 || rate > 30)) return toast.error('Taux de TVA invalide.')
-    if (!Number.isFinite(tax) || tax < 0) return toast.error('Montant de taxe de séjour invalide.')
+    if (vatRegistered && (!Number.isFinite(rate) || rate < 0 || rate > 30)) return toast.error(t('invoicing.vatInvalid'))
+    if (!Number.isFinite(tax) || tax < 0) return toast.error(t('invoicing.taxInvalid'))
 
     setSaving(true)
     try {
@@ -76,10 +80,10 @@ export function InvoicingSettingsClient({ property, legal, unavailable }: Props)
         updated_at: new Date().toISOString(),
       })
       if (error) throw error
-      toast.success('Informations de facturation enregistrées')
+      toast.success(t('invoicing.saved'))
       router.refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur lors de l\'enregistrement')
+      toast.error(err instanceof Error ? err.message : t('common.error'))
     } finally {
       setSaving(false)
     }
@@ -116,13 +120,13 @@ export function InvoicingSettingsClient({ property, legal, unavailable }: Props)
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-2xl mx-auto bg-[#F4F6F8] min-h-full hp-page-in">
       <Link href="/settings" className="inline-flex items-center gap-1.5 text-sm text-[#475569] hover:text-[#0F6E56]">
-        <ArrowLeft className="w-4 h-4" /> Paramètres
+        <ArrowLeft className="w-4 h-4" /> {t('common.settings')}
       </Link>
 
       {unavailable && (
         <div className="flex gap-3 p-4 rounded-[14px] bg-amber-50 border border-amber-200 text-amber-800 text-sm">
           <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-          La facturation n&apos;est pas encore activée sur cette base de données (migration 034).
+          {t('invoicing.unavailable')}
         </div>
       )}
 
@@ -132,73 +136,73 @@ export function InvoicingSettingsClient({ property, legal, unavailable }: Props)
           : <FileText className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />}
         <div className="text-sm">
           <p className="font-medium text-[#0A1F1C]">
-            {missing.length === 0 ? 'Prêt à émettre des factures' : 'Requis avant la première facture'}
+            {missing.length === 0 ? t('invoicing.ready') : t('invoicing.requiredBefore')}
           </p>
           <p className="text-[#94A3B8] mt-0.5">
             {missing.length === 0
-              ? 'Ces informations apparaîtront sur chaque facture. Une facture émise ne change plus, même si vous modifiez ces champs ensuite.'
+              ? t('invoicing.readyDesc')
               : missing.join(' · ')}
           </p>
         </div>
       </div>
 
       <div className={card}>
-        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-4">Identité légale</p>
+        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-4">{t('invoicing.legalIdentity')}</p>
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">{field('legal_name', 'Raison sociale *', { placeholder: 'ATLAS HOSPITALITY SARL' })}</div>
-            {field('legal_form', 'Forme juridique', { placeholder: 'SARL, SARLAU, PP…' })}
+            <div className="sm:col-span-2">{field('legal_name', t('invoicing.legalName'), { placeholder: t('invoicing.legalNamePlaceholder') })}</div>
+            {field('legal_form', t('invoicing.legalForm'), { placeholder: t('invoicing.legalFormPlaceholder') })}
           </div>
-          {field('legal_address', 'Adresse du siège')}
+          {field('legal_address', t('invoicing.legalAddress'))}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {field('ice', 'ICE *', { placeholder: '15 chiffres', inputMode: 'numeric', error: iceError, hint: iceError ? 'L\'ICE contient exactement 15 chiffres' : 'Identifiant Commun de l\'Entreprise' })}
-            {field('if_number', 'Identifiant fiscal (IF) *')}
-            {field('rc', 'Registre de commerce (RC)', { placeholder: 'N° + ville' })}
-            {field('patente', 'Patente / Taxe professionnelle')}
-            {field('cnss', 'N° CNSS')}
+            {field('ice', t('invoicing.ice'), { placeholder: t('invoicing.icePlaceholder'), inputMode: 'numeric', error: iceError, hint: iceError ? t('invoicing.iceHintError') : t('invoicing.iceHint') })}
+            {field('if_number', t('invoicing.ifNumber'))}
+            {field('rc', t('invoicing.rc'), { placeholder: t('invoicing.rcPlaceholder') })}
+            {field('patente', t('invoicing.patente'))}
+            {field('cnss', t('invoicing.cnss'))}
           </div>
         </div>
       </div>
 
       <div className={card}>
-        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-1">TVA</p>
-        <p className="text-sm text-[#94A3B8] mb-4">Vos prix restent TTC : la facture calcule la part HT et la TVA incluses dans le prix payé.</p>
+        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-1">{t('invoicing.vat')}</p>
+        <p className="text-sm text-[#94A3B8] mb-4">{t('invoicing.vatDesc')}</p>
         <div className="flex flex-col sm:flex-row gap-3">
-          {choice(!vatRegistered, () => setVatRegistered(false), 'Non assujetti', 'La facture porte la mention « TVA non applicable »')}
-          {choice(vatRegistered, () => setVatRegistered(true), 'Assujetti à la TVA', 'HT, TVA et TTC détaillés sur la facture')}
+          {choice(!vatRegistered, () => setVatRegistered(false), t('invoicing.vatNo'), t('invoicing.vatNoDesc'))}
+          {choice(vatRegistered, () => setVatRegistered(true), t('invoicing.vatYes'), t('invoicing.vatYesDesc'))}
         </div>
         {vatRegistered && (
           <div className="mt-4 max-w-[200px] space-y-1.5">
-            <Label className="text-[13px] font-medium text-[#475569]">Taux de TVA (%)</Label>
+            <Label className="text-[13px] font-medium text-[#475569]">{t('invoicing.vatRate')}</Label>
             <Input value={vatRate} inputMode="decimal" onChange={(e) => setVatRate(e.target.value)} className="bg-white border-[#E8ECF0] rounded-[10px] h-10 px-3" />
-            <p className="text-[11px] text-[#94A3B8]">10 % est le taux usuel de l&apos;hébergement. Faites-le confirmer par votre comptable.</p>
+            <p className="text-[11px] text-[#94A3B8]">{t('invoicing.vatRateHint')}</p>
           </div>
         )}
       </div>
 
       <div className={card}>
-        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-1">Taxe de séjour</p>
-        <p className="text-sm text-[#94A3B8] mb-4">Montant par personne et par nuit fixé par votre commune.</p>
+        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-1">{t('invoicing.touristTax')}</p>
+        <p className="text-sm text-[#94A3B8] mb-4">{t('invoicing.touristTaxDesc')}</p>
         <div className="max-w-[220px] space-y-1.5 mb-4">
-          <Label className="text-[13px] font-medium text-[#475569]">MAD / personne / nuit</Label>
+          <Label className="text-[13px] font-medium text-[#475569]">{t('invoicing.perPersonNight').replace('{currency}', currencySymbol)}</Label>
           <Input value={taxPerNight} inputMode="decimal" onChange={(e) => setTaxPerNight(e.target.value)} className="bg-white border-[#E8ECF0] rounded-[10px] h-10 px-3" />
-          <p className="text-[11px] text-[#94A3B8]">Sert au récapitulatif mensuel (Administratif → Taxe de séjour).</p>
+          <p className="text-[11px] text-[#94A3B8]">{t('invoicing.touristTaxHint')}</p>
         </div>
-        <p className="text-[13px] font-medium text-[#475569] mb-2">Sur la facture</p>
+        <p className="text-[13px] font-medium text-[#475569] mb-2">{t('invoicing.onInvoice')}</p>
         <div className="flex flex-col sm:flex-row gap-3">
-          {choice(taxMode === 'none', () => setTaxMode('none'), 'Ne pas afficher', 'Aucune ligne de taxe sur la facture')}
-          {choice(taxMode === 'included', () => setTaxMode('included'), 'Incluse dans le prix', 'Ligne séparée, hors base TVA')}
+          {choice(taxMode === 'none', () => setTaxMode('none'), t('invoicing.taxNone'), t('invoicing.taxNoneDesc'))}
+          {choice(taxMode === 'included', () => setTaxMode('included'), t('invoicing.taxIncluded'), t('invoicing.taxIncludedDesc'))}
         </div>
       </div>
 
       <div className={card}>
-        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-4">Mentions sur la facture</p>
+        <p className="text-[15px] font-semibold text-[#0A1F1C] mb-4">{t('invoicing.mentions')}</p>
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label className="text-[13px] font-medium text-[#475569]">Coordonnées bancaires (RIB)</Label>
-            <Textarea value={form.bank_details} rows={2} onChange={(e) => setForm((p) => ({ ...p, bank_details: e.target.value }))} placeholder="Banque · RIB 24 chiffres" className="bg-white border-[#E8ECF0] rounded-[10px]" />
+            <Label className="text-[13px] font-medium text-[#475569]">{t('invoicing.bankDetails')}</Label>
+            <Textarea value={form.bank_details} rows={2} onChange={(e) => setForm((p) => ({ ...p, bank_details: e.target.value }))} placeholder={t('invoicing.bankDetailsPlaceholder')} className="bg-white border-[#E8ECF0] rounded-[10px]" />
           </div>
-          {field('invoice_footer', 'Message de pied de page', { placeholder: 'Merci pour votre séjour !' })}
+          {field('invoice_footer', t('invoicing.footer'), { placeholder: t('invoicing.footerPlaceholder') })}
         </div>
       </div>
 
@@ -208,7 +212,7 @@ export function InvoicingSettingsClient({ property, legal, unavailable }: Props)
         disabled={saving || unavailable}
       >
         {saving && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
-        Enregistrer
+        {t('common.save')}
       </Button>
     </div>
   )
