@@ -33,6 +33,9 @@ i=0
 for f in $(ls "$REPO"/supabase/migrations/*.sql | sort); do
   b=${f:t}
   [[ $b == 011_owner_whatsapp_api.sql ]] && continue
+  # PROD_MIRROR: skip migrations production doesn't have yet, e.g.
+  #   SKIP_MIGRATIONS="036 037 038 039 041" scripts/local-test/setup.sh
+  [[ " ${SKIP_MIGRATIONS:-} " == *" ${b%%_*} "* ]] && continue
   i=$((i + 1))
   cp "$f" "supabase/migrations/$(printf '20260101%06d' $i)_${b#*_}"
 done
@@ -46,7 +49,8 @@ fi
 # Newer Supabase stacks don't auto-grant table privileges on `public`; the
 # production project (older) does. Mirror production, then re-apply the
 # deliberate REVOKEs from migrations 032/033/034.
-docker exec -i "$CONTAINER" psql -U postgres -q -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<'SQL'
+# With SKIP_MIGRATIONS some REVOKEs name objects that don't exist: don't stop on them.
+docker exec -i "$CONTAINER" psql -U postgres -q -v ON_ERROR_STOP=$([[ -n ${SKIP_MIGRATIONS:-} ]] && echo 0 || echo 1) >/dev/null 2>&1 <<'SQL'
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
