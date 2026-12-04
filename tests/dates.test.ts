@@ -106,7 +106,9 @@ describe('minutesUntilWallTime', () => {
   it('uses the property zone: 10:00 in Bangkok is 03:00 UTC', () => {
     const now = new Date('2026-11-27T03:00:00Z').getTime()
     expect(minutesUntilWallTime('11:00', now, BANGKOK)).toBe(60)
-    expect(minutesUntilWallTime('11:00', now, CASA)).toBe(420) // 04:00 in Casablanca (UTC+1)
+    // Tokyo is UTC+9 all year: 03:00 UTC = 12:00, so 11:00 passed an hour ago.
+    // (Not Casablanca: its late-2026 offset depends on the runtime's tzdata.)
+    expect(minutesUntilWallTime('11:00', now, 'Asia/Tokyo')).toBe(-60)
   })
 })
 
